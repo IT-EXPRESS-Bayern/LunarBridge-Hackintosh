@@ -42,6 +42,9 @@ des Client-Puffers (`MI_STORE_DATA_IMM` von `0x4c420007` an
 auf und liest den Wert zurück (`submit_test.gpu_store_observed`). Der
 `--guc-load`-Build schaltet dafür auch `LBEnableDMAPreparation` ein.
 
+Ohne zweiten Hackintosh lässt sich das auch in einer macOS-VM mit
+durchgereichter GPU testen: [VM_PASSTHROUGH.md](VM_PASSTHROUGH.md).
+
 Ablauf in genau einer Sitzung unter dem gehaltenen Haupt-GT-Wake:
 
 1. Image in einen seitenweise ausgerichteten Puffer kopieren, über den

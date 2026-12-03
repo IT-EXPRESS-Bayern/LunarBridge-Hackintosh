@@ -67,6 +67,7 @@ void LunarBridgePCI::publishSnapshot() {
     setProperty("LBTraceCapacity", LB_TRACE_CAPACITY, 32);
     setProperty("LBCpuBufferMaxBytes", LB_BUFFER_MAX_BYTES, 64);
     setProperty("LBEnableDMAPreparation", _dmaProbe);
+    setProperty("LBAllowUnmappedDMA", _unmappedDma);
     setProperty("LBDMAMappingVerifiedOnTarget", false);
     setProperty("LBDMATeardownQuarantined", false);
     setProperty("LBDMAQuarantineSlots", static_cast<uint64_t>(0), 32);
@@ -103,6 +104,8 @@ bool LunarBridgePCI::start(IOService *provider) {
     _verbose = verbose && verbose->isTrue();
     auto dma = OSDynamicCast(OSBoolean, getProperty("LBEnableDMAPreparation"));
     _dmaProbe = dma && dma->isTrue();
+    auto unmapped = OSDynamicCast(OSBoolean, getProperty("LBAllowUnmappedDMA"));
+    _unmappedDma = _dmaProbe && unmapped && unmapped->isTrue();
     trace(LBStart);
     _snapshot.vendor = pci->configRead16(kIOPCIConfigVendorID);
     _snapshot.device = pci->configRead16(kIOPCIConfigDeviceID);
@@ -275,7 +278,7 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     auto image = static_cast<uint8_t *>(_gucImage->getBytesNoCopy());
     bzero(image, rounded);
     memcpy(image, firmware, bytes);
-    IOReturn status = _gucDma->prepare(pci, _gucImage, LBGucOwner, rounded);
+    IOReturn status = _gucDma->prepare(pci, _gucImage, LBGucOwner, rounded, _unmappedDma);
     if (status != kIOReturnSuccess) { _bringup.status = status; freeGucResources(); return; }
     _bringup.status = lb_ggtt_bind_prepare(_gucBinding, LBGucOwner, _gucDma->segmentData(),
                                            _gucDma->segments(), LBGucImageGgtt, _snapshot.barBytes);
@@ -677,7 +680,7 @@ IOReturn LunarBridgePCI::prepareDMA(LBDMAContext *context, IOBufferMemoryDescrip
     if (pci) pci->retain();
     IOLockUnlock(_lock);
     if (!pci) return kIOReturnNotReady;
-    IOReturn status = context->prepare(pci, memory, owner, bytes);
+    IOReturn status = context->prepare(pci, memory, owner, bytes, _unmappedDma);
     pci->release();
     IOLockLock(_lock);
     const bool stopped = _stopping;

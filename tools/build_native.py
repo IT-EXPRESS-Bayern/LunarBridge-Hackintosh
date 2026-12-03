@@ -21,6 +21,7 @@ def main():
     parser.add_argument('--out', type=Path, default=Path('build/native'))
     parser.add_argument('--debug-log', action='store_true')
     parser.add_argument('--mmio-read', action='store_true', help='Opt in to the guarded one-time GMD register sample')
+    parser.add_argument('--vm-dma', action='store_true', help='VM guest only: allow DMA without a device mapper (host VFIO/IOMMU confines the GPU); see docs/VM_PASSTHROUGH.md')
     parser.add_argument('--dma-prepare', action='store_true', help='Opt in to device-mapper DMA preparation; no GPU binding or submission')
     parser.add_argument('--guc-load', action='store_true', help='Opt in to the GuC bring-up: PAT, GGTT bind and load of Contents/Resources/lnl_guc_70.bin (not shipped)')
     parser.add_argument('--pat-program', action='store_true', help='Opt in to programming and reading back the graphics-GT PAT inside the forcewake probe')
@@ -79,6 +80,7 @@ def main():
     personality['LBEnableGuCLoad'] = args.guc_load
     # LBSubmit binds the client buffer's DMA pages: the GuC build needs them.
     personality['LBEnableDMAPreparation'] = args.dma_prepare or args.guc_load
+    personality['LBAllowUnmappedDMA'] = args.vm_dma
     (kext/'Contents/Info.plist').write_bytes(plistlib.dumps(info, sort_keys=False))
     report = {'artifact': 'LunarBridge.kext', 'stage': 'unsigned native diagnostic build',
               'source_commit': os.environ.get('GITHUB_SHA'), 'macos_version': platform.mac_ver()[0],
@@ -91,6 +93,7 @@ def main():
               'pat_programming_enabled': args.pat_program or args.guc_load,
               'guc_load_enabled': args.guc_load, 'native_forcewake_hardware_tested': False,
               'dma_preparation_enabled': args.dma_prepare or args.guc_load,
+              'unmapped_dma_enabled': args.vm_dma,
               'native_dma_hardware_tested': False,
               'native_hardware_tested': False, 'gpu_execution_implemented': False,
               'metal_implemented': False, 'firmware_secure_boot_verified': False,

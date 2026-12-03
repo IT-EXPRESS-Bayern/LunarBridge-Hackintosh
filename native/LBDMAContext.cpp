@@ -34,14 +34,16 @@ IOReturn LBDMAContext::reset() {
 }
 
 IOReturn LBDMAContext::prepare(IOPCIDevice *device, IOBufferMemoryDescriptor *memory,
-                             uint32_t owner, uint64_t bytes) {
+                             uint32_t owner, uint64_t bytes, bool allowUnmapped) {
     if (_command || _memory || _mapper) return kIOReturnBusy;
     if (!device || !memory || !owner || !bytes || bytes > LB_VM_MAX_BUFFER ||
         bytes % LB_GPU_PAGE || memory->getLength() != bytes) return kIOReturnBadArgument;
     // Require the mapper associated with this exact PCI provider. No physical
-    // segment/system-mapper fallback and no inferred IOMMU availability.
+    // segment/system-mapper fallback and no inferred IOMMU availability,
+    // except the explicit VM opt-in: a guest without a virtual IOMMU sees
+    // no mapper, and VFIO maps all guest memory 1:1 for the device.
     _mapper = IOMapper::copyMapperForDevice(device);
-    if (!_mapper) return kIOReturnUnsupported;
+    if (!_mapper && !allowUnmapped) return kIOReturnUnsupported;
     _memory = memory;
     _memory->retain();
     _bytes = bytes;

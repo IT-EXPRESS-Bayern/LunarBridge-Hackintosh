@@ -30,6 +30,7 @@
             <key>IOUserClientDefaultLocking</key><true/>
             <key>LBEnableMMIORead</key><false/>
       <key>LBEnableDMAPreparation</key><false/>
+      <key>LBAllowUnmappedDMA</key><false/>
       <key>LBEnableForceWakeProbe</key><false/>
       <key>LBEnablePATProgramming</key><false/>
       <key>LBEnableGuCLoad</key><false/>

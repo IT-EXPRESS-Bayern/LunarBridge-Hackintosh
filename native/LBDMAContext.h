@@ -31,8 +31,10 @@ public:
     ~LBDMAContext() = default; // Owner must reset successfully before deletion.
     LBDMAContext(const LBDMAContext &) = delete;
     LBDMAContext &operator=(const LBDMAContext &) = delete;
+    // allowUnmapped: without a device mapper, use addresses as the kernel sees
+    // them. Only for a VM guest whose host IOMMU (VFIO) confines the device.
     IOReturn prepare(IOPCIDevice *device, IOBufferMemoryDescriptor *memory,
-                     uint32_t owner, uint64_t bytes);
+                     uint32_t owner, uint64_t bytes, bool allowUnmapped = false);
     IOReturn reset();
     bool ready() const { return _ready; }
     bool drained() const { return !_mapper && !_command && !_memory; }

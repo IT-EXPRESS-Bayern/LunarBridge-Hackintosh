@@ -22,7 +22,7 @@ class LunarBridgePCI : public IOService {
     LBDMAQuarantine _dmaSlots;
     uint64_t _reservedBytes = 0;
     uint32_t _clients = 0, _nextClient = 1, _printed = 0;
-    bool _stopping = true, _verbose = false, _dmaProbe = false;
+    bool _stopping = true, _verbose = false, _dmaProbe = false, _unmappedDma = false;
     // GuC bring-up (LBEnableGuCLoad). Once a GGTT entry may point at the
     // image, its pages, mapping and binding are never freed (quarantined).
     OSKextRequestTag _gucRequest = kOSKextRequestTagInvalid;

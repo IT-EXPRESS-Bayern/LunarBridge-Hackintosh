@@ -114,7 +114,7 @@ def filtered_registry(nodes):
                    'LBRevision', 'LBBarBytes', 'LBMMIOPolicy', 'LBGmdSamplesValid', 'LBActualMMIOPerformed',
                    'LBGraphicsIP', 'LBMediaIP', 'LBTraceCapacity', 'LBCpuBufferMaxBytes',
                    'LBGPUExecutionSupported', 'LBMetalSupported', 'LBStage', 'LBEnableMMIORead', 'LBDebugLogging',
-                   'LBEnableDMAPreparation', 'LBDMAMappingVerifiedOnTarget', 'LBDMATeardownQuarantined',
+                   'LBEnableDMAPreparation', 'LBAllowUnmappedDMA', 'LBDMAMappingVerifiedOnTarget', 'LBDMATeardownQuarantined',
                    'LBDMAQuarantineSlots', 'LBDMAResourcesDrained', 'LBEnableForceWakeProbe', 'LBEnablePATProgramming', 'LBPATStatus',
                    'LBPATProgrammedAndVerified', 'LBPATSemaphoreAcquires', 'LBPATFirstMismatch',
                    'LBEnableGuCLoad', 'LBGuCBringupStage', 'LBGuCBringupStatus', 'LBGuCLoaded',
