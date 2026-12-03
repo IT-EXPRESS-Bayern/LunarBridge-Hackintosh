@@ -54,6 +54,9 @@ jobs:
             options: ''
           - profile: forcewake-probe
             options: '--forcewake-probe --debug-log'
+          # First GuC bring-up build: PAT, GGTT, GuC load, hwconfig, CT.
+          - profile: guc-bringup
+            options: '--guc-load --debug-log'
     steps:
       - name: Check out project source
         uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
