@@ -137,3 +137,24 @@ def check(image: bytes, want: list[int]) -> dict:
             'walker_postsync': f'0x{struct.unpack_from("<I", image, MARKER + 0x40)[0]:08x}',
             'mismatches': len(mismatches), 'first_mismatch': mismatches[0] if mismatches else None,
             'kernel_results_match': not mismatches}
+
+
+def main() -> int:
+    import argparse
+    from pathlib import Path
+    parser = argparse.ArgumentParser(description='Write the dispatch image for lbrun, or check its output.')
+    parser.add_argument('--image', type=Path, help='write the client-buffer image here')
+    parser.add_argument('--check', type=Path, help='compare an lbrun output file with the CPU reference')
+    parser.add_argument('--rcs', action='store_true', help='image for the render engine (LBSubmit)')
+    args = parser.parse_args()
+    image, want = build_image(render=args.rcs)
+    if args.image: args.image.write_bytes(image)
+    if args.check:
+        report = check(args.check.read_bytes(), want)
+        print(report)
+        return 0 if report['kernel_results_match'] else 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

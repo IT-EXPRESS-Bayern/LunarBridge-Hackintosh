@@ -71,6 +71,13 @@ def main():
     inspection = inspect_macho(binary.read_bytes(), require_kext=True)
     if inspection['identifier'] != 'de.nordapps.LunarBridge' or inspection['version'] != '0.2.0d1':
         raise ValueError('Linked kmod metadata mismatch')
+    # User-space runtime and lbrun: plain clang against the IOKit framework.
+    cc = subprocess.check_output(['xcrun', '--find', 'clang'], text=True).strip()
+    command = [cc, '-arch', 'x86_64', '-mmacosx-version-min=12.0', '-std=c11', '-O2', '-Wall', '-Wextra',
+               '-Werror', '-o', str(args.out/'lbrun'), str(root/'userspace/lunarbridge.c'),
+               str(root/'userspace/lbrun.c'), '-framework', 'IOKit']
+    subprocess.run(command, check=True, timeout=120)
+    commands.append(command)
     info = plistlib.loads((root/'native/Info.plist').read_bytes())
     personality = info['IOKitPersonalities']['LunarBridgeArc130VSamsungDiagnostic']
     personality['LBDebugLogging'] = args.debug_log
@@ -133,7 +140,7 @@ def main():
     archive = args.out/'LunarBridge-Installer.zip'
     paths = [(p, p.relative_to(args.out).as_posix()) for p in kext.rglob('*') if p.is_file()]
     paths += [(root/name, name) for name in source_names]
-    paths += [(args.out/'SOURCE-REFERENCE.json', 'SOURCE-REFERENCE.json')]
+    paths += [(args.out/'SOURCE-REFERENCE.json', 'SOURCE-REFERENCE.json'), (args.out/'lbrun', 'bin/lbrun')]
     paths += [(root/name, name) for name in ('installer/install_opencore.py', 'tools/macho.py',
               'tools/collect_macos.py', 'tools/analyze_trace.py', 'tools/lb_wire.py',
               'docs/INSTALLER.md', 'docs/DIAGNOSTICS.md', 'docs/NATIVE_BACKEND.md',
@@ -151,6 +158,8 @@ def main():
               'gpu-toolchain/own_kernel_payload.py', 'gpu-toolchain/inspect_own_zebin.py',
               'gpu-toolchain/fixtures/own-xe2-program.bin', 'gpu-toolchain/KERNEL_PAYLOAD.md',
               'gpu-toolchain/KERNEL_PAYLOAD_NOTICE.txt', 'gpu-toolchain/NOTICE',
+              'userspace/lunarbridge.h', 'userspace/lunarbridge.c', 'userspace/lbrun.c',
+              'docs/VM_PASSTHROUGH.md', 'tools/vm/lunarbridge-vm.sh',
               '.github/ISSUE_TEMPLATE/native-diagnostics.yml',
               'LICENSE', 'NOTICE', 'LICENSE-STATUS.txt', 'LICENSES/MIT-Intel.txt')]
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:

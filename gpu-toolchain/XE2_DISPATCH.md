@@ -53,3 +53,22 @@ sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin 
 `compute_test.gpu_kernel_executed` ist nur wahr, wenn der Selector Erfolg meldet
 und alle 64 Ausgaben der CPU-Referenz gleichen. Die Referenz stimmt Wert für
 Wert mit `fixtures/own-kernel-results.bin` aus dem Windows-Lauf überein.
+
+Ohne Python-IOKit geht derselbe Lauf mit dem nativen `lbrun` aus dem
+Installer-Archiv (`bin/lbrun`, Quelle `userspace/`):
+
+```bash
+python3 gpu-toolchain/xe2_dispatch.py --image kernel.bin
+```
+
+```bash
+sudo bin/lbrun --guc lnl_guc_70.bin kernel.bin result.bin
+```
+
+```bash
+python3 gpu-toolchain/xe2_dispatch.py --check result.bin
+```
+
+`--engine rcs` (und `--rcs` beim Bild) nimmt die Render-Queue. `--guc` ist nur
+beim ersten Lauf nach dem Laden nötig; danach meldet der Treiber, dass der
+Bring-up schon gelaufen ist, und `lbrun` reicht nur den Batch ein.
