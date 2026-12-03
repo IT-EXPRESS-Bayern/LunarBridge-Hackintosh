@@ -241,6 +241,31 @@
       "sha256": "d34573ea85ba26e0d3ccc7fe4f9e1b4431f9acdc9afb53a2fa7d3ace6534f7aa"
     },
     {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/abi/guc_errors_abi.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/abi/guc_errors_abi.h",
+      "sha256": "56dfb2a66d897f17bdabd7a8ebd8beea2a24e5d90d0237c22c4a194662f6181b"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_wopcm.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_wopcm.c",
+      "sha256": "0de99eabecaa967c244b13746f425d0ad82dfed9756529f3485cd7b02b695e46"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_mocs.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_mocs.c",
+      "sha256": "921d581c62f8b7e25946614fd96ef106824fae38e66e5deb2e466799614c6d70"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_guc_fwif.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_guc_fwif.h",
+      "sha256": "694e7bb95b23e00bd61bf9ebc9ab4f480710c93f14d8580aece89824882fc072"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_uc_fw.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_uc_fw.h",
+      "sha256": "2de9410afdc9ba404adb6ccaef8cf514431576a6b7f11d6068b82dd13a88000f"
+    },
+    {
       "path": "apple-driver-surface/WhateverGreen-093e76f/WhateverGreen/kern_igfx.cpp",
       "url": "https://raw.githubusercontent.com/acidanthera/WhateverGreen/093e76fec5655001f38b367dd22459c756ee89fa/WhateverGreen/kern_igfx.cpp",
       "sha256": "a2586597162c8fe4e332161cfbcabe7dbfb446909632a332e2a2c016f8d1700a"

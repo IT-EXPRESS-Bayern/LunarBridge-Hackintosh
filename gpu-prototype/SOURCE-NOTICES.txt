@@ -58,6 +58,13 @@ count, per-level shifts, zero-filled tables and the directory and leaf
 encodings. It builds the tree in caller-owned CPU memory and reads it back;
 it maps no DMA, flushes no cache and invalidates no TLB.
 
+lb_guc_load.cpp ports the GuC load sequence from MIT-licensed xe_guc.c,
+xe_uc_fw.c/.h, xe_wopcm.c, xe_mocs.c, xe_guc_fwif.h, abi/guc_errors_abi.h
+(Copyright 2014-2022 Intel), regs/xe_guc_regs.h and regs/xe_gt_regs.h: register
+offsets, fields, WOPCM layout, step order, timeouts and status codes. It
+produces an ordered plan and evaluates an executor's observations; it writes
+no register, uploads no firmware and starts no GuC.
+
 LunarLakePCIProbe.cpp uses separately licensed MacKernelSDK IOKit headers.
 The SDK is an external build dependency. Its headers retain their own licenses.
 Compiled object files are not executable or installable kexts.

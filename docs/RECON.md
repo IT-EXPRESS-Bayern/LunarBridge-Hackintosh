@@ -27,7 +27,7 @@ Lauf grün.
 | Stufe | Was sie feststellt | Läuft |
 | --- | --- | --- |
 | `environment` | Toolchain, OS, SIP-Status, `boot-args` | überall; die macOS-Abfragen nur dort |
-| `repository` | Commit, Arbeitsbaum, SHA-256 aller 58 gepinnten Quellen, dazu beide Bibliotheken und 15 Testsuiten | überall |
+| `repository` | Commit, Arbeitsbaum, SHA-256 aller 63 gepinnten Quellen, dazu beide Bibliotheken und 15 Testsuiten | überall |
 | `interface` | Xe-uAPI gegen den macOS-Kontrakt, kompilierte Tabelle gegen die Quellen | überall |
 | `portplan` | was die portierten PAT- und LRC-Module programmieren **würden** | überall |
 | `extract` | die Hardwarefakten neu hergeleitet, jede mit Zeilenzitat | überall |
@@ -60,16 +60,16 @@ und das LRC-Layout.
 
 ## Was der Lauf beweist — und was nicht
 
-Er beweist: die Module bauen mit `-Werror`, alle 24 Suiten (590 Tests) laufen
+Er beweist: die Module bauen mit `-Werror`, alle 25 Suiten (602 Tests) laufen
 durch, die kompilierte Tabelle deckt sich mit den gepinnten Quellen, und jeder
 Zahlenwert im Port lässt sich auf eine Zeile Upstream zurückführen.
 
 Er beweist **nicht**: irgendetwas über Hardware. `R99` steht in jedem Bericht
 und sagt genau das: kein Register geschrieben, keine Queue registriert, kein
 Metal-Gerät erzeugt. Die Reihenfolge der nächsten Schritte steht als `next_step`
-an `R14` — die GuC-Ladesequenz
-(RSA-Upload, `DMA_CTRL`, `GUC_STATUS`-Poll), jeweils mit eigenem
-Readback-Test.
+an `R14` — ein nativer Schrittausführer unter Forcewake, der den PAT- und den
+GuC-Ladeplan abarbeitet und seine Beobachtungen an `lb_guc_load_evaluate`
+gibt, danach die Registrierung der CT-Puffer.
 
 ## Die Befund-Kennungen
 

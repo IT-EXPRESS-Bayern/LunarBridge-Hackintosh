@@ -7,11 +7,14 @@ on:
       - gpu-prototype/lb_xe2_pat.*
       - gpu-prototype/lb_lrc.*
       - gpu-prototype/lb_ppgtt.*
+      - gpu-prototype/lb_guc_firmware.*
+      - gpu-prototype/lb_guc_load.*
       - tools/compare_interfaces.py
       - tests/test_arc_interface.py
       - tests/test_interface_diff.py
       - tests/test_arc_port.py
       - tests/test_ppgtt.py
+      - tests/test_guc_load.py
       - tests/test_apple_driver_analysis.py
       - tools/analyze_apple_driver.py
       - tests/reference-manifest.json
@@ -23,11 +26,14 @@ on:
       - gpu-prototype/lb_xe2_pat.*
       - gpu-prototype/lb_lrc.*
       - gpu-prototype/lb_ppgtt.*
+      - gpu-prototype/lb_guc_firmware.*
+      - gpu-prototype/lb_guc_load.*
       - tools/compare_interfaces.py
       - tests/test_arc_interface.py
       - tests/test_interface_diff.py
       - tests/test_arc_port.py
       - tests/test_ppgtt.py
+      - tests/test_guc_load.py
       - tests/test_apple_driver_analysis.py
       - tools/analyze_apple_driver.py
       - tests/reference-manifest.json
@@ -59,7 +65,9 @@ jobs:
             gpu-prototype/lb_gpu_memory.cpp gpu-prototype/lb_ggtt_plan.cpp \
             gpu-prototype/lb_guc_transport.cpp gpu-prototype/lb_guc_scheduler.cpp \
             gpu-prototype/lb_arc_interface.cpp gpu-prototype/lb_xe2_pat.cpp \
-            gpu-prototype/lb_lrc.cpp gpu-prototype/lb_ppgtt.cpp -o build/interface/libarcinterface.so
+            gpu-prototype/lb_lrc.cpp gpu-prototype/lb_ppgtt.cpp \
+            gpu-prototype/lb_guc_firmware.cpp gpu-prototype/lb_guc_load.cpp \
+            -o build/interface/libarcinterface.so
       - name: Run the interface contract tests
         run: |
           python3 -B tests/test_arc_interface.py build/interface/libarcinterface.so \
@@ -69,6 +77,8 @@ jobs:
             --report build/interface/arc-port-test-report.json
           python3 -B tests/test_ppgtt.py build/interface/libarcinterface.so \
             --report build/interface/ppgtt-test-report.json
+          python3 -B tests/test_guc_load.py build/interface/libarcinterface.so \
+            --report build/interface/guc-load-test-report.json
           python3 -B tests/test_apple_driver_analysis.py
       - name: Verify the compiled table and the committed comparison record
         run: |
@@ -86,5 +96,6 @@ jobs:
             build/interface/arc-interface-test-report.json
             build/interface/arc-port-test-report.json
             build/interface/ppgtt-test-report.json
+            build/interface/guc-load-test-report.json
           if-no-files-found: error
           retention-days: 14
