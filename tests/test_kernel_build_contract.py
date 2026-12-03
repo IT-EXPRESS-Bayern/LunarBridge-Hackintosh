@@ -112,8 +112,9 @@ class KernelBuildContractTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as status:
                     runpy.run_path(str(ROOT / 'gpu-prototype/build_gpu.py'), run_name='__main__')
             self.assertEqual(status.exception.code, 0)
-        # One Windows DLL command plus seventeen macOS object commands.
-        self.assertEqual(len(commands), 18)
+        # One Windows DLL command plus nineteen macOS object commands
+        # (lb_guc_load and lb_guc_ads joined the original seventeen).
+        self.assertEqual(len(commands), 20)
         windows, kernels = commands[0], commands[1:]
         self.assertEqual(windows[windows.index('-target') + 1], 'x86_64-windows-gnu')
         self.assertIn('-shared', windows)
