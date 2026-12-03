@@ -33,8 +33,14 @@ es vor jeder Verwendung in eigenen Speicher. Pro Dienst läuft genau ein
 Bring-up.
 
 ```bash
-sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin
+sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin --submit-test
 ```
+
+`--submit-test` schreibt danach einen nicht privilegierten Batch an den Anfang
+des Client-Puffers (`MI_STORE_DATA_IMM` von `0x4c420007` an
+`0x1_0010_0800`, also in denselben Puffer bei Byte `0x800`), ruft Selector 4
+auf und liest den Wert zurück (`submit_test.gpu_store_observed`). Der
+`--guc-load`-Build schaltet dafür auch `LBEnableDMAPreparation` ein.
 
 Ablauf in genau einer Sitzung unter dem gehaltenen Haupt-GT-Wake:
 

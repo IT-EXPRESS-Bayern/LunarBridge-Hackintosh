@@ -77,7 +77,8 @@ def main():
     personality['LBEnableForceWakeProbe'] = args.forcewake_probe or args.pat_program or args.guc_load
     personality['LBEnablePATProgramming'] = args.pat_program or args.guc_load
     personality['LBEnableGuCLoad'] = args.guc_load
-    personality['LBEnableDMAPreparation'] = args.dma_prepare
+    # LBSubmit binds the client buffer's DMA pages: the GuC build needs them.
+    personality['LBEnableDMAPreparation'] = args.dma_prepare or args.guc_load
     (kext/'Contents/Info.plist').write_bytes(plistlib.dumps(info, sort_keys=False))
     report = {'artifact': 'LunarBridge.kext', 'stage': 'unsigned native diagnostic build',
               'source_commit': os.environ.get('GITHUB_SHA'), 'macos_version': platform.mac_ver()[0],
@@ -89,7 +90,7 @@ def main():
               'forcewake_probe_enabled': args.forcewake_probe or args.pat_program or args.guc_load,
               'pat_programming_enabled': args.pat_program or args.guc_load,
               'guc_load_enabled': args.guc_load, 'native_forcewake_hardware_tested': False,
-              'dma_preparation_enabled': args.dma_prepare,
+              'dma_preparation_enabled': args.dma_prepare or args.guc_load,
               'native_dma_hardware_tested': False,
               'native_hardware_tested': False, 'gpu_execution_implemented': False,
               'metal_implemented': False, 'firmware_secure_boot_verified': False,

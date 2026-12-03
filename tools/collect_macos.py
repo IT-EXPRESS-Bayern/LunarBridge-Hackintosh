@@ -218,7 +218,30 @@ def guc_firmware_upload(kit, connection, task, image):
     return {'bytes': len(image), 'sha256': hashlib.sha256(image).hexdigest(),
             'status': f'0x{status:08x}', 'loaded': status == 0}
 
-def collect_iokit(memory_test=False, dma_test=False, guc_image=None):
+# LBSubmit probe: a non-privileged batch at byte 0 of the client buffer stores
+# SUBMIT_VALUE through the PPGTT at LB_USER_VA + SUBMIT_OFFSET, i.e. into the
+# same buffer, which the CPU then reads back.
+USER_VA, SUBMIT_OFFSET, SUBMIT_VALUE = 0x100100000, 0x800, 0x4c420007
+
+def submit_probe(kit, connection, task):
+    address, size = c.c_uint64(), c.c_uint64()
+    status = kit.IOConnectMapMemory64(connection, 0, task, c.byref(address), c.byref(size), 1)
+    if status: raise RuntimeError(f'Buffer mapping: 0x{status:08x}')
+    try:
+        if size.value < SUBMIT_OFFSET + 4: raise ValueError('Mapped buffer too small')
+        target = USER_VA + SUBMIT_OFFSET
+        batch = (c.c_uint32 * 6)((0x20 << 23) | 2, target & 0xffffffff, target >> 32, SUBMIT_VALUE,
+                                  0xA << 23, 0)
+        c.memmove(address.value, batch, c.sizeof(batch))
+        c.c_uint32.from_address(address.value + SUBMIT_OFFSET).value = 0
+        status = kit.IOConnectCallMethod(connection, 4, None, 0, None, 0, None, None, None, None)
+        value = c.c_uint32.from_address(address.value + SUBMIT_OFFSET).value
+    finally:
+        kit.IOConnectUnmapMemory64(connection, 0, task, address.value)
+    return {'status': f'0x{status:08x}', 'value': f'0x{value:08x}',
+            'gpu_store_observed': status == 0 and value == SUBMIT_VALUE}
+
+def collect_iokit(memory_test=False, dma_test=False, guc_image=None, submit_test=False):
     kit = c.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit')
     system = c.CDLL('/usr/lib/libSystem.B.dylib')
     task = c.c_uint32.in_dll(system, 'mach_task_self_').value
@@ -279,6 +302,22 @@ def collect_iokit(memory_test=False, dma_test=False, guc_image=None):
         if guc_image is not None:
             try: report['guc_bringup'] = guc_firmware_upload(kit, connection.value, task, guc_image)
             except (OSError, RuntimeError, ValueError) as exc: report['guc_bringup'] = {'error': str(exc)}
+        # The bring-up may also have run from the kext's own firmware resource;
+        # either way the probe needs this connection's buffer.
+        if submit_test and 'error' not in report.get('guc_bringup', {}):
+            try:
+                if guc_image is None:
+                    requested, granted, count = (c.c_uint64 * 1)(4096), (c.c_uint64 * 1)(), c.c_uint32(1)
+                    status = kit.IOConnectCallMethod(connection.value, 1, requested, 1, None, 0,
+                                                     granted, c.byref(count), None, None)
+                    if status: raise RuntimeError(f'Buffer allocation: 0x{status:08x}')
+                kit.IOConnectMapMemory64.argtypes = [c.c_uint32, c.c_uint32, c.c_uint32,
+                    c.POINTER(c.c_uint64), c.POINTER(c.c_uint64), c.c_uint32]
+                kit.IOConnectMapMemory64.restype = c.c_uint32
+                kit.IOConnectUnmapMemory64.argtypes = [c.c_uint32, c.c_uint32, c.c_uint32, c.c_uint64]
+                kit.IOConnectUnmapMemory64.restype = c.c_uint32
+                report['submit_test'] = submit_probe(kit, connection.value, task)
+            except (OSError, RuntimeError, ValueError) as exc: report['submit_test'] = {'error': str(exc)}
         cursor = 0
         for _ in range(8):
             try: batch = decode_batch(call(3, TraceBatch(), (cursor,)))
@@ -301,6 +340,7 @@ def main():
     parser.add_argument('--memory-test', action='store_true', help='Test the private 4 KiB CPU buffer; never submit GPU work')
     parser.add_argument('--dma-test', action='store_true', help='Explicit 4 KiB IOKit DMA preparation probe; requires driver opt-in; never bind GPU memory')
     parser.add_argument('--guc-firmware', type=Path, help='lnl_guc_70.bin to hand to a --guc-load driver; runs the GuC bring-up once')
+    parser.add_argument('--submit-test', action='store_true', help='After the GuC bring-up: run one store batch from the client buffer through LBSubmit (selector 4)')
     parser.add_argument('--minutes', type=int, default=10, choices=range(1, 61))
     args = parser.parse_args()
     if sys.platform != 'darwin': raise SystemExit('Dieser Sammler benötigt natives macOS; hier wurde keine Geräteprobe ausgeführt.')
@@ -310,7 +350,7 @@ def main():
         status, data = command(['/usr/bin/sw_vers', option])
         if status == 0: report[name] = data.decode('utf-8', 'replace').strip()
     guc_image = args.guc_firmware.read_bytes() if args.guc_firmware else None
-    try: report.update(collect_iokit(args.memory_test, args.dma_test, guc_image))
+    try: report.update(collect_iokit(args.memory_test, args.dma_test, guc_image, args.submit_test))
     except (OSError, RuntimeError, ValueError) as exc: report['iokit_error'] = str(exc)
     status, data = command(['/usr/sbin/ioreg', '-r', '-c', 'LunarBridgePCI', '-a'])
     if status == 0:
