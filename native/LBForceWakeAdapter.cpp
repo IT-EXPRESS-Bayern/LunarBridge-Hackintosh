@@ -62,7 +62,7 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
     const bool topo = _topoWindow && lb_gt_topology_register_allowed(offset);
     const bool guc = _gucWindow &&
         (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
-         offset == LB_GGTT_VF_CAP_REG ||
+         offset == LB_GGTT_VF_CAP_REG || offset == LB_GT_GDRST ||
          offset == LB_GUC_DIST_DBS_POPULATED);
     if (!value || (offset != 0xd8c && offset != 0x380d8c &&
                    offset != LB_FW_CONTROL && offset != LB_FW_ACK && !pat && !guc && !topo) ||
@@ -88,6 +88,7 @@ bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
     const bool guc = _gucWindow &&
         (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
          (offset == LB_GGTT_WA_GMD_ID && value == 0) ||
+         (offset == LB_GT_GDRST && value == LB_GT_GRDOM_GUC) ||
          (offset == LB_GGTT_TLB_INV_DESC1 && value == LB_GGTT_TLB_INV_DESC1_INVALIDATE) ||
          (offset == LB_GGTT_TLB_INV_DESC0 && value == LB_GGTT_TLB_INV_DESC0_VALID));
     if ((!wake && !pat && !guc) || !guard(offset)) return false;
@@ -280,6 +281,12 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
     out->stage = LBBringupOpen;
     if (!pci || !owner || !binding || !buffer || !regions || !ads || !scratch || !drained()) return;
     const LBGucBuffers &r = *regions;
+    // The engine-aware ADS for the reload must fit the same region.
+    uint32_t maxMasks[LBGucClassCount];
+    LBGucAdsFullLayout maxAds{};
+    if (lb_guc_ads_xe2_masks(LB_GUC_XE2_COMPUTE_MAX, maxMasks) != LBGucAdsOK ||
+        lb_guc_ads_full_layout(maxMasks, ads->privateBytes, &maxAds) != LBGucAdsOK ||
+        uint64_t(r.ads) + maxAds.totalBytes > r.log) return;
     if (((r.ads | r.log | r.hwconfig | r.ct) & (LB_GPU_PAGE - 1)) || r.ads < firmwareBytes ||
         uint64_t(r.ads) + ads->totalBytes > r.log || r.log + LB_GUC_LOG_BYTES > r.hwconfig ||
         r.hwconfig + LB_GUC_HWCONFIG_BYTES > r.ct || r.ct + LB_CT_BYTES > r.end ||
@@ -309,6 +316,7 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
     if (out->status == LBWakeOK) {
         _info.graphicsIP = graphics.version_x100;
         out->stage = LBBringupPat;
+        readTopology();
         programPat();
         out->status = _patStatus;
     }
@@ -375,14 +383,71 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             if (out->status == LBGucMmioOK && out->ctHwconfigBytes != out->hwconfigBytes)
                 out->status = LBGucMmioUnexpectedData;
         }
+        // xe_uc_load_hw(): GuC reset, engine-aware ADS, upload, CT again.
+        if (out->stage == LBBringupCtRoundtrip && out->status == LBGucMmioOK) {
+            out->stage = LBBringupReset;
+            out->status = lb_guc_reset(&_wake, &callbacks, &out->gdrst, &out->resetGucStatus);
+        }
+        if (out->stage == LBBringupReset && out->status == LBGucMmioOK) {
+            out->stage = LBBringupFullAds;
+            uint32_t masks[LBGucClassCount];
+            out->ccsMask = _topology.ccsMask;
+            out->status = _topologyStatus != 0 ? LBGucAdsInput : lb_guc_ads_xe2_masks(out->ccsMask, masks);
+            if (out->status == LBGucAdsOK)
+                out->status = lb_guc_ads_full_layout(masks, ads->privateBytes, &out->fullAds);
+            if (out->status == LBGucAdsOK)
+                out->status = lb_guc_ads_populate_full(&out->fullAds, buffer + r.ads, r.log - r.ads,
+                                                       out->adsGgtt, out->doorbellsPopulated);
+        }
+        if (out->stage == LBBringupFullAds && out->status == LBGucAdsOK) {
+            out->stage = LBBringupReload;
+            // Same parameters and addresses; WOPCM is locked now and is reused.
+            LBGucLoadInput input{};
+            input.firmwareGgtt = binding->plan.ggttGPUAddress;
+            input.mappedBarBytes = _map->getLength();
+            input.abi = LB_GUC_LOAD_ABI;
+            input.structBytes = sizeof(input);
+            input.graphicsVerX100 = graphics.version_x100;
+            const uint32_t revision = pci->configRead32(kIOPCIConfigRevisionID) & 0xff;
+            if (lb_guc_load_params_minimal(current.device, revision, input.params,
+                                           LB_GUC_CTL_MAX_DWORDS) != LBGucLoadOK ||
+                lb_guc_ads_param(out->adsGgtt, &input.params[LB_GUC_CTL_ADS]) != LBGucAdsOK ||
+                lb_guc_log_param(out->logGgtt, &input.params[LB_GUC_CTL_LOG_PARAMS]) != LBGucAdsOK ||
+                !read32(LB_GUC_WOPCM_SIZE, &input.wopcmSizeRegister) ||
+                !read32(LB_GUC_DMA_WOPCM_OFFSET, &input.wopcmOffsetRegister)) {
+                out->status = LBGucLoadIO;
+            } else {
+                out->status = lb_guc_load_plan(&input, static_cast<const uint8_t *>(firmware), firmwareBytes,
+                                               scratch, sizeof(*scratch));
+                if (out->status == LBGucLoadOK)
+                    out->status = lb_guc_load_execute(scratch, &_wake, &callbacks, &out->reload,
+                                                      sizeof(out->reload));
+            }
+        }
+        // The reset dropped the CT registration: fresh descriptors, register again.
+        if (out->stage == LBBringupReload && out->status == LBGucLoadOK) {
+            out->stage = LBBringupReloadCt;
+            for (uint32_t i = 0; i < LB_CT_BYTES; ++i) buffer[r.ct + i] = 0;
+            out->status = lb_guc_ct_enable(&_wake, &callbacks, out->ctGgtt, &out->reloadCt,
+                                           sizeof(out->reloadCt));
+        }
+        if (out->stage == LBBringupReloadCt && out->status == LBGucMmioOK) {
+            out->stage = LBBringupReloadRoundtrip;
+            const uint32_t query[4] = {LB_GUC_ACTION_GET_HWCONFIG, 0, 0, 0};
+            out->status = lb_guc_ct_request(&_wake, &callbacks, buffer + r.ct, LB_CT_BYTES, query, 4, 2,
+                                            &out->reloadExchange, sizeof(out->reloadExchange),
+                                            &out->reloadHwconfigBytes);
+            if (out->status == LBGucMmioOK && out->reloadHwconfigBytes != out->hwconfigBytes)
+                out->status = LBGucMmioUnexpectedData;
+        }
         _gucWindow = false;
     }
-    const bool reached = out->stage == LBBringupCtRoundtrip && out->status == LBGucMmioOK;
+    const bool reached = out->stage == LBBringupReloadRoundtrip && out->status == LBGucMmioOK;
     // Release is mandatory whenever a request may have been written.
     if (_wake.owned) {
         const uint32_t released = lb_forcewake_put(&_wake, &callbacks);
         if (released != LBWakeOK) { out->stage = LBBringupRelease; out->status = released; }
     }
-    if (reached && out->stage == LBBringupCtRoundtrip) out->stage = LBBringupDone;
+    if (reached && out->stage == LBBringupReloadRoundtrip) out->stage = LBBringupDone;
     closeMapping(); update();
 }

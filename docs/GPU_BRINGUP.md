@@ -118,17 +118,27 @@ gehören zum Media-GT), Mapping-Tabelle logisch zu physisch, Golden-Context-
 Bereich direkt nach dem Blob mit Kontextgrößen für Grafikversion 20 (Render
 16 KiB, Compute 12 KiB, sonst 8 KiB) und `eng_state_size` = Größe minus
 4480 Bytes. Register-Save/Restore-Listen, Capture-Listen, WA-KLVs und
-USM-Queues bleiben leer; das weicht von Linux ab. Der Adapter benutzt diese ADS
-noch nicht: GuC-Reset und Neuladen fehlen. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
+USM-Queues bleiben leer; das weicht von Linux ab. Nach dem ersten CT-Roundtrip
+folgt wie in `xe_uc_load_hw()` der zweite Ladevorgang: GuC-Reset über `GDRST`
+(`0x941c`, nur der Wert `GRDOM_GUC`, 5 ms, danach muss `GUC_STATUS` den
+MIA-Kern im Reset melden), diese ADS mit der CCS-Maske aus FUSE4 (die Topologie
+wird jetzt auch im Bring-up unter dem Wake gelesen), dasselbe Image mit
+gesperrtem WOPCM erneut laden, CT mit frischen Deskriptoren registrieren und ein
+zweiter Roundtrip (Fence 2). 10 heißt nun: auch der zweite Ladevorgang ist
+bestätigt (`LBGuCReloaded`). Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
 Bindung nie mehr freigegeben (`LBGuCResourcesQuarantined`).
 
 Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
 3 Identität, 4 Wake, 5 PAT, 6 GGTT, 7 Ladeplan, 8 Laden, 9 Freigabe,
-10 fertig mit CT-Roundtrip, 11 CT-Registrierung,
-12 hwconfig, 13 CT-Roundtrip), `LBGuCBringupStatus`, `LBGuCLoaded`,
+10 fertig mit beiden Ladevorgängen, 11 CT-Registrierung,
+12 hwconfig, 13 CT-Roundtrip, 14 GuC-Reset, 15 volle ADS, 16 Neuladen,
+17 CT-Registrierung nach dem Neuladen, 18 zweiter CT-Roundtrip), `LBGuCBringupStatus`, `LBGuCLoaded`,
 `LBGuCState`, `LBGuCBootrom`, `LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
 `LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`, `LBGuCADSAddress`,
 `LBGuCDoorbellsPopulated`, `LBGuCLogAddress`, `LBGuCLogState`,
+`LBGuCResetGDRST`, `LBGuCResetStatus`, `LBGuCCCSMask`, `LBGuCFullADS`,
+`LBGuCReloadState`, `LBGuCReloadFailedStep`, `LBGuCReloadCTStep`,
+`LBGuCReloadCTReply`, `LBGuCReloadExchange`, `LBGuCReloaded`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`

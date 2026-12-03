@@ -26,7 +26,9 @@ enum LBBringupStage : uint32_t {
     LBBringupNone = 0, LBBringupOpen = 1, LBBringupPreflight = 2, LBBringupIdentity = 3,
     LBBringupWake = 4, LBBringupPat = 5, LBBringupGgtt = 6, LBBringupLoadPlan = 7,
     LBBringupLoad = 8, LBBringupRelease = 9, LBBringupDone = 10, LBBringupCt = 11,
-    LBBringupHwconfig = 12, LBBringupCtRoundtrip = 13
+    LBBringupHwconfig = 12, LBBringupCtRoundtrip = 13, LBBringupReset = 14,
+    LBBringupFullAds = 15, LBBringupReload = 16, LBBringupReloadCt = 17,
+    LBBringupReloadRoundtrip = 18
 };
 // Page-aligned regions of the one bring-up buffer behind the firmware image.
 struct LBGucBuffers { uint32_t ads, log, hwconfig, ct, end; };
@@ -38,6 +40,12 @@ struct LBGucBringup {
     uint32_t hwconfigGgtt, hwconfigBytes, ctHwconfigBytes, reserved;
     LBGucMmioRun hwconfig, ct;
     LBGucCtExchange exchange;
+    // xe_guc_reset() and xe_guc_upload() with the engine-aware ADS, then CT again.
+    uint32_t gdrst, resetGucStatus, ccsMask, reloadHwconfigBytes;
+    LBGucAdsFullLayout fullAds;
+    LBGucLoadRun reload;
+    LBGucMmioRun reloadCt;
+    LBGucCtExchange reloadExchange;
 };
 
 class LBForceWakeAdapter {
@@ -81,7 +89,8 @@ public:
     // One session after sample(): wake, PAT, GGTT bind of the mapped buffer
     // (firmware image, then the zeroed ADS, log, hwconfig and CT regions),
     // minimal ADS, GuC load, hwconfig query, CT registration, one polled CT
-    // round trip, release.
+    // round trip; then GuC reset, engine-aware ADS from the fused CCS mask,
+    // reload, CT registration and round trip again; release.
     // Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
                     uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,

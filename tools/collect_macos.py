@@ -22,6 +22,11 @@ def command(args):
 
 CT_EXCHANGE_FIELDS = ('abi', 'structBytes', 'result', 'fence', 'h2gHead', 'h2gTail', 'g2hHead',
                       'g2hTail', 'descStatus', 'messages', 'replyHeader', 'ctResult')
+# LBGucAdsFullLayout: masks per GuC class (render, video, videoenhance,
+# blitter, compute, gsc_other), then golden and private offsets and sizes.
+FULL_ADS_FIELDS = ('abi', 'struct_bytes', 'mask_render', 'mask_video', 'mask_videoenhance',
+                   'mask_blitter', 'mask_compute', 'mask_gsc_other', 'golden_offset', 'golden_bytes',
+                   'private_offset', 'private_bytes', 'total_bytes', 'engines')
 
 
 LOG_STATE_FIELDS = ('marker0', 'marker1', 'readPtr', 'writePtr', 'size', 'sampledWritePtr',
@@ -67,6 +72,14 @@ def decode_properties(properties):
     if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
         properties['LBGuCCTExchangeDecoded'] = {
             name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    raw = properties.get('LBGuCReloadExchange')
+    if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
+        properties['LBGuCReloadExchangeDecoded'] = {
+            name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    raw = properties.get('LBGuCFullADS')
+    if isinstance(raw, bytes) and len(raw) == 4 * len(FULL_ADS_FIELDS):
+        properties['LBGuCFullADSDecoded'] = {
+            name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(FULL_ADS_FIELDS)}
     raw = properties.get('LBGuCLogState')
     if isinstance(raw, bytes): properties['LBGuCLogStateDecoded'] = decode_log_state(raw)
     raw = properties.get('LBGTTopology')
@@ -96,7 +109,9 @@ def filtered_registry(nodes):
                    'LBGuCCTStep', 'LBGuCCTReply', 'LBGuCCTError', 'LBGuCCTHint', 'LBGuCScratch15',
                    'LBGuCHwconfig', 'LBGuCHwconfigBytes', 'LBGuCHwconfigStep', 'LBGuCHwconfigReply',
                    'LBGuCCTRoundtrip', 'LBGuCCTExchange', 'LBGTTopology', 'LBGTEUCount',
-                   'LBGTComputeEngines', 'LBGTL3Banks',
+                   'LBGTComputeEngines', 'LBGTL3Banks', 'LBGuCResetGDRST', 'LBGuCResetStatus',
+                   'LBGuCCCSMask', 'LBGuCFullADS', 'LBGuCReloadState', 'LBGuCReloadFailedStep',
+                   'LBGuCReloadCTStep', 'LBGuCReloadCTReply', 'LBGuCReloadExchange', 'LBGuCReloaded',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and

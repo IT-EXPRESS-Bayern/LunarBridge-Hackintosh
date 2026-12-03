@@ -25,6 +25,10 @@ constexpr uint32_t LB_GUC_CTB_CONTROL_ENABLE = 1, LB_GUC_ACTION_GET_HWCONFIG = 0
 constexpr uint32_t LB_GUC_HWCONFIG_BYTES = 8192;
 constexpr uint32_t LB_KLV_H2G_CTB_ADDR = 0x0902, LB_KLV_H2G_CTB_DESC = 0x0903, LB_KLV_H2G_CTB_SIZE = 0x0904;
 constexpr uint32_t LB_KLV_G2H_CTB_ADDR = 0x0905, LB_KLV_G2H_CTB_DESC = 0x0906, LB_KLV_G2H_CTB_SIZE = 0x0907;
+// xe_guc_reset(): GDRST (regs/xe_gt_regs.h) GuC domain, 5 ms, then
+// GUC_STATUS must report the MIA core in reset.
+constexpr uint32_t LB_GT_GDRST = 0x941c, LB_GT_GRDOM_GUC = 1u << 3;
+constexpr uint32_t LB_GUC_RESET_US = 5000, LB_GUC_STATUS_MIA_IN_RESET = 1u << 0;
 // Reply timeouts (µs) and own bound on NO_RESPONSE_RETRY loops.
 constexpr uint32_t LB_GUC_MMIO_REPLY_US = 50000, LB_GUC_MMIO_BUSY_US = 1000000;
 constexpr uint32_t LB_GUC_MMIO_MAX_RETRIES = 16;
@@ -36,7 +40,7 @@ enum LBGucMmioResult : uint32_t {
     LBGucMmioOK = 0, LBGucMmioBadInput = 1, LBGucMmioNotAwake = 2, LBGucMmioIO = 3,
     LBGucMmioTimeout = 4, LBGucMmioFailure = 5, LBGucMmioProtocol = 6, LBGucMmioRetries = 7,
     LBGucMmioUnexpectedData = 8, LBGucMmioTooLarge = 9, LBGucMmioDescriptor = 10,
-    LBGucMmioTransport = 11
+    LBGucMmioTransport = 11, LBGucMmioNotInReset = 12
 };
 
 // CT: steps 1-3 H2G descriptor, buffer, size; 4-6 the same for G2H; 7 CTB
@@ -79,6 +83,9 @@ LNL_API uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegiste
                                    uint8_t *ct, uint32_t ctBytes, const uint32_t *request,
                                    uint32_t dwords, uint32_t fence, LBGucCtExchange *run,
                                    uint32_t runBytes, uint32_t *data0);
+// GDRST GuC-domain reset; *gdrst and *gucStatus are the last values read.
+LNL_API uint32_t lb_guc_reset(const LBForceWakeState *wake, const LBRegisterIO *io,
+                              uint32_t *gdrst, uint32_t *gucStatus);
 LNL_API uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegisterIO *io,
                                   uint32_t ctGgtt, LBGucMmioRun *run, uint32_t runBytes);
 }

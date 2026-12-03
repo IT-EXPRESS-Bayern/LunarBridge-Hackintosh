@@ -237,3 +237,16 @@ extern "C" uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegis
     run->step = 0;
     return run->result = LBGucMmioOK;
 }
+
+extern "C" uint32_t lb_guc_reset(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                 uint32_t *gdrst, uint32_t *gucStatus) {
+    if (!io || !io->read32 || !io->write32 || !io->sleepUs || !io->nowUs || !gdrst || !gucStatus)
+        return LBGucMmioBadInput;
+    *gdrst = *gucStatus = 0;
+    if (!lb_forcewake_held(wake)) return LBGucMmioNotAwake;
+    if (!io->write32(io->context, LB_GT_GDRST, LB_GT_GRDOM_GUC)) return LBGucMmioIO;
+    const uint32_t status = wait(io, LB_GT_GDRST, LB_GT_GRDOM_GUC, 0, LB_GUC_RESET_US, gdrst);
+    if (status != LBGucMmioOK) return status;
+    if (!io->read32(io->context, 0xc000 /* GUC_STATUS */, gucStatus)) return LBGucMmioIO;
+    return (*gucStatus & LB_GUC_STATUS_MIA_IN_RESET) ? LBGucMmioOK : LBGucMmioNotInReset;
+}

@@ -748,9 +748,8 @@ def findings(record: dict) -> list[dict]:
              'guc_firmware_version': (extract['facts'].get('guc', {})
                                       .get('lunarlake_guc_version', {}).get('value'))},
             'order: a target run with --guc-load for the first PAT, GGTT, GuC status, hwconfig, '
-            'CT round-trip and log-state readback, then GuC reset and reload with the prepared '
-            'full ADS (engine masks, mapping, golden contexts), context registration and a first '
-            'submission')
+            'CT round-trip, GuC reset and reload with the engine-aware ADS and a second round trip, '
+            'then default-LRC recording, context registration and a first submission')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):
