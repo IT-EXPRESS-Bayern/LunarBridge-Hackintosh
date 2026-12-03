@@ -160,6 +160,7 @@ def main():
               'gpu-toolchain/KERNEL_PAYLOAD_NOTICE.txt', 'gpu-toolchain/NOTICE',
               'userspace/lunarbridge.h', 'userspace/lunarbridge.c', 'userspace/lbrun.c',
               'docs/VM_PASSTHROUGH.md', 'tools/vm/lunarbridge-vm.sh',
+              'tools/vm/guest-setup.sh', 'tools/vm/guest-test.sh',
               '.github/ISSUE_TEMPLATE/native-diagnostics.yml',
               'LICENSE', 'NOTICE', 'LICENSE-STATUS.txt', 'LICENSES/MIT-Intel.txt')]
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:

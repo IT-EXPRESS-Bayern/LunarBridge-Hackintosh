@@ -157,6 +157,24 @@ keine Server-Modelle), `LB_VNC`, `LB_SSH_PORT`, `LB_GPU`.
 
 ## 3. Treiber im Gast bauen und installieren
 
+Kurzweg: Im Gast erledigt ein Skript Build (mit `--guc-load --vm-dma
+--debug-log`), Suche der OpenCore-EFI und Installation:
+
+```bash
+tools/vm/guest-setup.sh
+```
+
+Nach dem Neustart führt ein zweites Skript alle Tests aus (Bring-up,
+Speicherprobe, eigener Kernel auf CCS und RCS, `lbrun`) und packt Berichte,
+Registry und Kernel-Log in ein Archiv:
+
+```bash
+tools/vm/guest-test.sh ~/lnl_guc_70.bin
+```
+
+Auf einem echten Hackintosh dasselbe mit `tools/vm/guest-setup.sh --bare-metal`.
+Die einzelnen Schritte, falls ein Skript scheitert:
+
 Im Gast Xcode Command Line Tools installieren, dieses Repository und das
 [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) holen und bauen:
 
