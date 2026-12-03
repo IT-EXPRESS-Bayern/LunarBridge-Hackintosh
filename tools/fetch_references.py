@@ -4,9 +4,32 @@
 import hashlib
 import json
 from pathlib import Path
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def download(url, attempts=6):
+    """Fetch one URL; back off on rate limits and transient server errors."""
+    request = urllib.request.Request(url, headers={'User-Agent': 'LunarBridge-source-validation/0.1'})
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(request, timeout=35) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code != 429 and error.code < 500 or attempt == attempts - 1:
+                raise
+            retry_after = error.headers.get('Retry-After', '')
+            delay = int(retry_after) if retry_after.isdigit() else 2 ** (attempt + 1)
+        except urllib.error.URLError:
+            if attempt == attempts - 1:
+                raise
+            delay = 2 ** (attempt + 1)
+        time.sleep(min(delay, 60))
+
+
 manifest = json.loads((ROOT / 'tests/reference-manifest.json').read_text(encoding='utf-8'))
 base = (ROOT / 'tests/.references').resolve()
 for entry in manifest['files']:
@@ -16,9 +39,7 @@ for entry in manifest['files']:
     if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() == entry['sha256']:
         print('VERIFIED cached ' + entry['path'])
         continue
-    request = urllib.request.Request(entry['url'], headers={'User-Agent': 'LunarBridge-source-validation/0.1'})
-    with urllib.request.urlopen(request, timeout=35) as response:
-        data = response.read()
+    data = download(entry['url'])
     if hashlib.sha256(data).hexdigest() != entry['sha256']:
         raise ValueError('SHA256 mismatch: ' + entry['path'])
     target.parent.mkdir(parents=True, exist_ok=True)
