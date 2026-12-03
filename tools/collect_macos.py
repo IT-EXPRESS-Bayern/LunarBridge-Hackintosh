@@ -72,10 +72,17 @@ def decode_properties(properties):
     if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
         properties['LBGuCCTExchangeDecoded'] = {
             name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
-    raw = properties.get('LBGuCReloadExchange')
-    if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
-        properties['LBGuCReloadExchangeDecoded'] = {
-            name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    for key in ('LBGuCReloadExchange', 'LBFirstRegisterExchange', 'LBFirstEnableExchange',
+                'LBFirstSubmitExchange'):
+        raw = properties.get(key)
+        if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
+            properties[key + 'Decoded'] = {
+                name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    raw = properties.get('LBFirstEnableEvent')
+    if isinstance(raw, bytes) and len(raw) == 32:
+        properties['LBFirstEnableEventDecoded'] = {
+            name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(
+                ('operation', 'action', 'hxg_type', 'context_id', 'runnable_state', 'error', 'hint', 'reserved'))}
     raw = properties.get('LBGuCFullADS')
     if isinstance(raw, bytes) and len(raw) == 4 * len(FULL_ADS_FIELDS):
         properties['LBGuCFullADSDecoded'] = {
@@ -112,6 +119,10 @@ def filtered_registry(nodes):
                    'LBGTComputeEngines', 'LBGTL3Banks', 'LBGuCResetGDRST', 'LBGuCResetStatus',
                    'LBGuCCCSMask', 'LBGuCFullADS', 'LBGuCReloadState', 'LBGuCReloadFailedStep',
                    'LBGuCReloadCTStep', 'LBGuCReloadCTReply', 'LBGuCReloadExchange', 'LBGuCReloaded',
+                   'LBEngineMIMode', 'LBFirstContextDescriptor', 'LBFirstSchedulerStatus',
+                   'LBFirstRegisterExchange', 'LBFirstEnableExchange', 'LBFirstEnableEvent',
+                   'LBFirstSubmitExchange', 'LBFirstTargetValue', 'LBFirstSubmitElapsedUs',
+                   'LBGPUCommandExecuted',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and

@@ -293,3 +293,19 @@ extern "C" uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
     out[3] = value;
     return LBLrcOK;
 }
+
+extern "C" uint32_t lb_engine_enable_writes(uint32_t mmioBase, uint32_t hwspGgtt,
+                                           LBEngineWrite out[LB_ENGINE_ENABLE_WRITES]) {
+    if (!out || mmioBase != LB_RENDER_RING_BASE || !hwspGgtt || (hwspGgtt & (LB_GPU_PAGE - 1)) ||
+        hwspGgtt < LB_GGTT_RESERVED_LOW || hwspGgtt >= LB_GGTT_GUC_TOP) return LBLrcInput;
+    // FIELD_SET on a masked register: the field mask in the upper half.
+    const uint32_t cctlMask = (0x3fu << 8) | (0x3fu << 1);
+    const uint32_t cctl = (LB_XE2_MOCS_UC_INDEX << 8) | (LB_XE2_MOCS_UC_INDEX << 1);
+    out[0] = {mmioBase + LB_RING_CMD_CCTL, (cctlMask << 16) | cctl};
+    out[1] = {mmioBase + LB_CSFE_CHICKEN1, masked_enable(1u << 7)};
+    out[2] = {mmioBase + LB_RING_HWSTAM, 0xffffffffu};
+    out[3] = {mmioBase + LB_RING_HWS_PGA, hwspGgtt};
+    out[4] = {mmioBase + LB_RING_MODE, masked_enable(1u << 3)};
+    out[5] = {mmioBase + LB_RING_MI_MODE_REG, masked_disable(LB_RING_STOP_RING)};
+    return LBLrcOK;
+}

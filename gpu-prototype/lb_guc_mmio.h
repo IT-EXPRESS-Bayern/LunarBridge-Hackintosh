@@ -16,7 +16,8 @@ constexpr uint32_t LB_GUC_SOFT_SCRATCH15 = 0xc180 + 15 * 4;
 constexpr uint32_t LB_GUC_RECV_MSG_CRASH_DUMP_POSTED = 1u << 1, LB_GUC_RECV_MSG_EXCEPTION = 1u << 30;
 // HXG header.
 constexpr uint32_t LB_HXG_ORIGIN = 1u << 31, LB_HXG_TYPE_SHIFT = 28, LB_HXG_TYPE_MASK = 7u << 28;
-constexpr uint32_t LB_HXG_TYPE_REQUEST = 0, LB_HXG_TYPE_BUSY = 3, LB_HXG_TYPE_RETRY = 5;
+constexpr uint32_t LB_HXG_TYPE_REQUEST = 0, LB_HXG_TYPE_EVENT = 1, LB_HXG_TYPE_FAST_REQUEST = 2;
+constexpr uint32_t LB_HXG_TYPE_BUSY = 3, LB_HXG_TYPE_RETRY = 5;
 constexpr uint32_t LB_HXG_TYPE_FAILURE = 6, LB_HXG_TYPE_SUCCESS = 7;
 constexpr uint32_t LB_HXG_AUX_MASK = 0x0fffffff;
 constexpr uint32_t LB_GUC_ACTION_SELF_CFG = 0x0508, LB_GUC_ACTION_CONTROL_CTB = 0x4509;
@@ -86,6 +87,14 @@ LNL_API uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegiste
 // GDRST GuC-domain reset; *gdrst and *gucStatus are the last values read.
 LNL_API uint32_t lb_guc_reset(const LBForceWakeState *wake, const LBRegisterIO *io,
                               uint32_t *gdrst, uint32_t *gucStatus);
+// General CT post: a REQUEST waits for its fenced response; a FAST_REQUEST
+// returns after the doorbell, or with awaitAction waits for the first G2H
+// EVENT with that action (a fenced FAILURE ends it early). Other G2H messages
+// are consumed and counted. *reply holds the matching message.
+LNL_API uint32_t lb_guc_ct_post(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                uint8_t *ct, uint32_t ctBytes, const LBCtMessage *message,
+                                uint32_t awaitAction, uint32_t timeoutUs, LBGucCtExchange *run,
+                                uint32_t runBytes, LBCtMessage *reply);
 LNL_API uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegisterIO *io,
                                   uint32_t ctGgtt, LBGucMmioRun *run, uint32_t runBytes);
 }

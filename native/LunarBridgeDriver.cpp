@@ -237,12 +237,22 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     const uint64_t adsOffset = (uint64_t(bytes) + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
     const uint32_t adsBytes = full.totalBytes > ads.totalBytes ? full.totalBytes : ads.totalBytes;
     const uint64_t logOffset = (adsOffset + adsBytes + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
-    const uint64_t rounded = logOffset + LB_GUC_LOG_BYTES + LB_GUC_HWCONFIG_BYTES + LB_CT_BYTES;
+    LBLrcLayout lrc{};
+    if (lb_lrc_layout(LBLrcRenderClass, LB_LRC_DEFAULT_RING_BYTES, 0, &lrc, sizeof(lrc)) != LBLrcOK) {
+        _bringup.stage = LBBringupLoadPlan; _bringup.status = kIOReturnBadArgument; return;
+    }
+    // Then one render LRC, the RCS0 status page, a PPGTT root and the target.
+    const uint64_t lrcOffset = logOffset + LB_GUC_LOG_BYTES + LB_GUC_HWCONFIG_BYTES + LB_CT_BYTES;
+    const uint64_t rounded = lrcOffset + lrc.totalBytes + 3 * LB_GPU_PAGE;
     if (!pci || _gucImage || rounded > LB_VM_MAX_BUFFER) { _bringup.status = kIOReturnBadArgument; return; }
     _gucRegions.ads = static_cast<uint32_t>(adsOffset);
     _gucRegions.log = static_cast<uint32_t>(logOffset);
     _gucRegions.hwconfig = _gucRegions.log + LB_GUC_LOG_BYTES;
     _gucRegions.ct = _gucRegions.hwconfig + LB_GUC_HWCONFIG_BYTES;
+    _gucRegions.lrc = static_cast<uint32_t>(lrcOffset);
+    _gucRegions.hwsp = static_cast<uint32_t>(lrcOffset + lrc.totalBytes);
+    _gucRegions.pdp = _gucRegions.hwsp + LB_GPU_PAGE;
+    _gucRegions.target = _gucRegions.pdp + LB_GPU_PAGE;
     _gucRegions.end = static_cast<uint32_t>(rounded);
     _gucImage = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, rounded, LB_GPU_PAGE);
     _gucBinding = static_cast<LBGgttBinding *>(IOMalloc(sizeof(LBGgttBinding)));
@@ -261,6 +271,14 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _bringup.status = lb_ggtt_bind_prepare(_gucBinding, LBGucOwner, _gucDma->segmentData(),
                                            _gucDma->segments(), LBGucImageGgtt, _snapshot.barBytes);
     if (_bringup.status != LBVmOK) { freeGucResources(); return; }
+    // DMA address of the PPGTT root page, from the prepared segment list.
+    _gucRegions.pdpDma = 0;
+    for (uint32_t i = 0, at = 0; i < _gucDma->segments(); at += uint32_t(_gucDma->segmentData()[i].bytes), ++i) {
+        const LBDmaSegment &seg = _gucDma->segmentData()[i];
+        if (_gucRegions.pdp >= at && _gucRegions.pdp + LB_GPU_PAGE <= at + seg.bytes)
+            _gucRegions.pdpDma = seg.address + (_gucRegions.pdp - at);
+    }
+    if (!_gucRegions.pdpDma) { _bringup.status = kIOReturnDMAError; freeGucResources(); return; }
     IOLockLock(_hardwareLock);
     if (_forcewake.drained())
         _forcewake.bringUpGuc(pci, this, _gucBinding, image, bytes, &_gucRegions, &ads, _gucPlan, &_bringup);
@@ -296,8 +314,10 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCBringupStatus", _bringup.status, 32);
     // Running after the first load, and again from the reload on; not between.
     const uint32_t st = _bringup.stage;
-    setProperty("LBGuCLoaded", st == LBBringupDone || (st >= LBBringupCt && st <= LBBringupCtRoundtrip) ||
-                               st >= LBBringupReloadCt);
+    // Stage 19 (engine) runs between reset and reload; 20+ follow the reload.
+    const bool reloaded = st == LBBringupDone || st == LBBringupReloadCt ||
+                          st == LBBringupReloadRoundtrip || st >= LBBringupContext;
+    setProperty("LBGuCLoaded", reloaded || (st >= LBBringupCt && st <= LBBringupCtRoundtrip));
     setProperty("LBGuCState", _bringup.load.status.state, 32);
     setProperty("LBGuCBootrom", _bringup.load.status.bootrom, 32);
     setProperty("LBGuCUkernel", _bringup.load.status.ukernel, 32);
@@ -312,7 +332,7 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCLogAddress", _bringup.logGgtt, 32);
     setProperty("LBGuCCTAddress", _bringup.ctGgtt, 32);
     setProperty("LBGuCCTEnabled", st == LBBringupDone || st == LBBringupCtRoundtrip ||
-                                  st == LBBringupReloadRoundtrip);
+                                  st == LBBringupReloadRoundtrip || st >= LBBringupContext);
     setProperty("LBGuCCTStep", _bringup.ct.step, 32);
     setProperty("LBGuCCTReply", _bringup.ct.replyHeader, 32);
     setProperty("LBGuCCTError", _bringup.ct.error, 32);
@@ -328,7 +348,7 @@ void LunarBridgePCI::publishBringup() {
             setProperty("LBGuCHwconfig", bytes + _gucRegions.hwconfig, _bringup.hwconfigBytes);
     }
     setProperty("LBGuCHwconfigBytes", _bringup.hwconfigBytes, 32);
-    setProperty("LBGuCCTRoundtrip", _bringup.exchange.result == LBGucMmioOK && st >= LBBringupReset);
+    setProperty("LBGuCCTRoundtrip", _bringup.exchange.result == LBGucMmioOK && (st == LBBringupDone || st >= LBBringupReset));
     // Reset, engine-aware ADS and the reload with its own CT round trip.
     setProperty("LBGuCResetGDRST", _bringup.gdrst, 32);
     setProperty("LBGuCResetStatus", _bringup.resetGucStatus, 32);
@@ -339,7 +359,18 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCReloadCTStep", _bringup.reloadCt.step, 32);
     setProperty("LBGuCReloadCTReply", _bringup.reloadCt.replyHeader, 32);
     setProperty("LBGuCReloadExchange", &_bringup.reloadExchange, sizeof(_bringup.reloadExchange));
-    setProperty("LBGuCReloaded", st == LBBringupDone);
+    setProperty("LBGuCReloaded", reloaded);
+    // First submission: one MI_STORE_DATA_IMM through a GuC-scheduled context.
+    setProperty("LBEngineMIMode", _bringup.engineMiMode, 32);
+    setProperty("LBFirstContextDescriptor", _bringup.descriptor, 64);
+    setProperty("LBFirstSchedulerStatus", _bringup.schedulerStatus, 32);
+    setProperty("LBFirstRegisterExchange", &_bringup.registerExchange, sizeof(_bringup.registerExchange));
+    setProperty("LBFirstEnableExchange", &_bringup.enableExchange, sizeof(_bringup.enableExchange));
+    setProperty("LBFirstEnableEvent", &_bringup.enableEvent, sizeof(_bringup.enableEvent));
+    setProperty("LBFirstSubmitExchange", &_bringup.submitExchange, sizeof(_bringup.submitExchange));
+    setProperty("LBFirstTargetValue", _bringup.targetValue, 32);
+    setProperty("LBFirstSubmitElapsedUs", _bringup.submitElapsedUs, 32);
+    setProperty("LBGPUCommandExecuted", st == LBBringupDone && _bringup.targetValue == LB_FIRST_SUBMIT_VALUE);
     setProperty("LBGuCCTExchange", &_bringup.exchange, sizeof(_bringup.exchange));
     setProperty("LBGuCHwconfigStep", _bringup.hwconfig.step, 32);
     setProperty("LBGuCHwconfigReply", _bringup.hwconfig.replyHeader, 32);

@@ -59,7 +59,8 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
     // the PAT readback and steering semaphore while a PAT run holds the wake,
     // and the five topology fuses while readTopology() holds it.
     const bool pat = _patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset));
-    const bool topo = _topoWindow && lb_gt_topology_register_allowed(offset);
+    const bool topo = (_topoWindow && lb_gt_topology_register_allowed(offset)) ||
+                      (_engineWindow && offset == LB_RENDER_RING_BASE + LB_RING_MI_MODE_REG);
     const bool guc = _gucWindow &&
         (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
          offset == LB_GGTT_VF_CAP_REG || offset == LB_GT_GDRST ||
@@ -91,7 +92,10 @@ bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
          (offset == LB_GT_GDRST && value == LB_GT_GRDOM_GUC) ||
          (offset == LB_GGTT_TLB_INV_DESC1 && value == LB_GGTT_TLB_INV_DESC1_INVALIDATE) ||
          (offset == LB_GGTT_TLB_INV_DESC0 && value == LB_GGTT_TLB_INV_DESC0_VALID));
-    if ((!wake && !pat && !guc) || !guard(offset)) return false;
+    bool engine = false;
+    for (const auto &w : _engineWrites)
+        engine |= _engineWindow && w.offset == offset && w.value == value;
+    if ((!wake && !pat && !guc && !engine) || !guard(offset)) return false;
     return LBAdapterWrite32(_base, offset, value);
 }
 
@@ -124,8 +128,11 @@ bool LBForceWakeAdapter::writeThunk(void *p, uint32_t o, uint32_t v) {
 }
 bool LBForceWakeAdapter::sleepThunk(void *p, uint32_t us) {
     auto adapter = static_cast<LBForceWakeAdapter *>(p);
-    if (us != 1000 || !adapter->guard(LB_FW_ACK)) return false;
-    IOSleep(1);
+    if (!us || us > 1000 || !adapter->guard(LB_FW_ACK)) return false;
+    if (us == 1000) { IOSleep(1); return true; }
+    // GuC MMIO and CT polls step in 10 µs: a short bounded spin, not a sleep.
+    const uint64_t until = clockThunk(p) + us;
+    while (clockThunk(p) < until) {}
     return true;
 }
 uint64_t LBForceWakeAdapter::clockThunk(void *) {
@@ -289,7 +296,10 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
         uint64_t(r.ads) + maxAds.totalBytes > r.log) return;
     if (((r.ads | r.log | r.hwconfig | r.ct) & (LB_GPU_PAGE - 1)) || r.ads < firmwareBytes ||
         uint64_t(r.ads) + ads->totalBytes > r.log || r.log + LB_GUC_LOG_BYTES > r.hwconfig ||
-        r.hwconfig + LB_GUC_HWCONFIG_BYTES > r.ct || r.ct + LB_CT_BYTES > r.end ||
+        r.hwconfig + LB_GUC_HWCONFIG_BYTES > r.ct || r.ct + LB_CT_BYTES > r.lrc ||
+        ((r.lrc | r.hwsp | r.pdp | r.target) & (LB_GPU_PAGE - 1)) || r.hwsp < r.lrc ||
+        r.pdp < r.hwsp + LB_GPU_PAGE || r.target < r.pdp + LB_GPU_PAGE ||
+        r.target + LB_GPU_PAGE > r.end || !r.pdpDma || (r.pdpDma & (LB_GPU_PAGE - 1)) ||
         r.end > binding->plan.bytes) return;
     const void *firmware = buffer;
     // The whole GSM; that also covers GMD media, the GuC block and VF_CAP_REG.
@@ -388,7 +398,20 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             out->stage = LBBringupReset;
             out->status = lb_guc_reset(&_wake, &callbacks, &out->gdrst, &out->resetGucStatus);
         }
+        // hw_engine_init() before the upload: RCS0 defaults and enable_ring().
         if (out->stage == LBBringupReset && out->status == LBGucMmioOK) {
+            out->stage = LBBringupEngine;
+            const uint32_t hwsp = static_cast<uint32_t>(binding->plan.ggttGPUAddress + r.hwsp);
+            out->status = lb_engine_enable_writes(LB_RENDER_RING_BASE, hwsp, _engineWrites);
+            _engineWindow = out->status == LBLrcOK;
+            for (const auto &w : _engineWrites)
+                if (out->status == LBLrcOK && !write32(w.offset, w.value)) out->status = LBGucMmioIO;
+            if (out->status == LBLrcOK &&
+                !read32(LB_RENDER_RING_BASE + LB_RING_MI_MODE_REG, &out->engineMiMode))
+                out->status = LBGucMmioIO;
+            _engineWindow = false;
+        }
+        if (out->stage == LBBringupEngine && out->status == LBLrcOK) {
             out->stage = LBBringupFullAds;
             uint32_t masks[LBGucClassCount];
             out->ccsMask = _topology.ccsMask;
@@ -440,14 +463,118 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             if (out->status == LBGucMmioOK && out->reloadHwconfigBytes != out->hwconfigBytes)
                 out->status = LBGucMmioUnexpectedData;
         }
+        if (out->stage == LBBringupReloadRoundtrip && out->status == LBGucMmioOK)
+            submitFirst(buffer, r, binding->plan.ggttGPUAddress, out);
         _gucWindow = false;
     }
-    const bool reached = out->stage == LBBringupReloadRoundtrip && out->status == LBGucMmioOK;
+    const bool reached = out->stage == LBBringupComplete && out->status == LBGucMmioOK;
     // Release is mandatory whenever a request may have been written.
     if (_wake.owned) {
         const uint32_t released = lb_forcewake_put(&_wake, &callbacks);
         if (released != LBWakeOK) { out->stage = LBBringupRelease; out->status = released; }
     }
-    if (reached && out->stage == LBBringupReloadRoundtrip) out->stage = LBBringupDone;
+    if (reached && out->stage == LBBringupComplete) out->stage = LBBringupDone;
     closeMapping(); update();
+}
+
+// One render context through the GuC (xe_lrc_init without a default LRC,
+// register_exec_queue, enable_scheduling, submit_exec_queue): the ring holds
+// arbitration enable and one MI_STORE_DATA_IMM to the target page, which the
+// CPU then polls. A matching value is the first evidence of executed GPU work.
+void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase,
+                                     LBGucBringup *out) {
+    auto callbacks = io();
+    out->stage = LBBringupContext;
+    out->lrcGgtt = static_cast<uint32_t>(ggttBase + r.lrc);
+    out->targetGgtt = static_cast<uint32_t>(ggttBase + r.target);
+    LBLrcLayout layout{};
+    LBLrcImage image{};
+    out->status = lb_lrc_layout(LBLrcRenderClass, LB_LRC_DEFAULT_RING_BYTES, 0, &layout, sizeof(layout));
+    if (out->status == LBLrcOK && uint64_t(r.lrc) + layout.totalBytes > r.hwsp) out->status = LBLrcRange;
+    uint32_t ring[8] = {};
+    uint32_t dwords = 0;
+    if (out->status == LBLrcOK) {
+        // Ring: the prologue lb_lrc_build() returns, then the store, then a
+        // NOOP pair so the tail stays 8-byte aligned.
+        out->status = lb_lrc_build(&layout, out->lrcGgtt, r.pdpDma, 1, 0, &image, sizeof(image));
+        for (uint32_t i = 0; out->status == LBLrcOK && i < image.prologueDwords; ++i) ring[dwords++] = image.prologue[i];
+        if (out->status == LBLrcOK)
+            out->status = lb_mi_store_dword_ggtt(out->targetGgtt, LB_FIRST_SUBMIT_VALUE, ring + dwords);
+        dwords += LB_MI_STORE_DWORD_DWORDS;
+        if (dwords & 1) ring[dwords++] = LB_MI_NOOP;
+        out->ringTail = dwords * 4;
+    }
+    if (out->status == LBLrcOK)
+        out->status = lb_lrc_build(&layout, out->lrcGgtt, r.pdpDma, 1, out->ringTail, &image, sizeof(image));
+    auto *words = reinterpret_cast<uint32_t *>(buffer + r.lrc + layout.imageOffset);
+    const uint32_t capacity = static_cast<uint32_t>(layout.imageBytes / 4);
+    if (out->status == LBLrcOK) {
+        for (uint64_t i = 0; i < layout.totalBytes; ++i) buffer[r.lrc + i] = 0;
+        for (uint32_t i = 0; i < 2 * LB_GPU_PAGE; ++i) buffer[r.pdp + i] = 0;  // root and target
+        for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.hwsp + i] = 0;
+        out->status = lb_lrc_skeleton(LBLrcRenderClass, LB_RENDER_RING_BASE, words, capacity,
+                                      &out->skeletonDwords);
+    }
+    if (out->status == LBLrcOK) out->status = lb_lrc_apply(&image, words, capacity);
+    if (out->status != LBLrcOK) return;
+    auto *ringWords = reinterpret_cast<uint32_t *>(buffer + r.lrc + layout.ringOffset);
+    for (uint32_t i = 0; i < dwords; ++i) ringWords[i] = ring[i];
+    out->descriptor = image.descriptor;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+
+    LBGuCSchedulerContext context{};
+    LBGuCSchedulerPacket packet{};
+    LBCtMessage reply{};
+    LBGuCSchedulerRegistration registration{image.descriptor, LBLrcRenderClass, 1, {0, 0}};
+    uint8_t *ct = buffer + r.ct;
+    out->stage = LBBringupRegister;
+    out->schedulerStatus = lb_guc_scheduler_init(&context, 1, LB_FIRST_CONTEXT_ID, 1);
+    if (out->schedulerStatus == LBGuCSchedulerOK)
+        out->schedulerStatus = lb_guc_scheduler_encode(&context, 1, 1, LBGuCRegister, &registration, 0x8001, &packet);
+    out->status = out->schedulerStatus == LBGuCSchedulerOK
+        ? lb_guc_ct_post(&_wake, &callbacks, ct, LB_CT_BYTES, &packet.message, 0, LB_GUC_CT_REPLY_US,
+                         &out->registerExchange, sizeof(out->registerExchange), &reply)
+        : static_cast<uint32_t>(LBGucMmioProtocol);
+    if (out->status == LBGucMmioOK) out->schedulerStatus = lb_guc_scheduler_commit(&context, 1, 1, &packet);
+    if (out->status != LBGucMmioOK || out->schedulerStatus != LBGuCSchedulerOK) {
+        if (out->status == LBGucMmioOK) out->status = LBGucMmioProtocol;
+        return;
+    }
+    // SCHED_CONTEXT_MODE_SET enable, answered by SCHED_CONTEXT_MODE_DONE.
+    out->stage = LBBringupEnable;
+    out->schedulerStatus = lb_guc_scheduler_encode(&context, 1, 1, LBGuCEnable, nullptr, 0x8002, &packet);
+    out->status = out->schedulerStatus == LBGuCSchedulerOK
+        ? lb_guc_ct_post(&_wake, &callbacks, ct, LB_CT_BYTES, &packet.message, 0x1002, LB_GUC_CT_REPLY_US,
+                         &out->enableExchange, sizeof(out->enableExchange), &reply)
+        : static_cast<uint32_t>(LBGucMmioProtocol);
+    if (out->status == LBGucMmioOK) out->schedulerStatus = lb_guc_scheduler_commit(&context, 1, 1, &packet);
+    if (out->status == LBGucMmioOK && out->schedulerStatus == LBGuCSchedulerOK)
+        out->schedulerStatus = lb_guc_scheduler_receive(&context, 1, 1, &reply, &out->enableEvent);
+    if (out->status != LBGucMmioOK || out->schedulerStatus != LBGuCSchedulerOK ||
+        context.phase != LBGuCEnabledEventObserved) {
+        if (out->status == LBGucMmioOK) out->status = LBGucMmioProtocol;
+        return;
+    }
+    // SCHED_CONTEXT: the GuC loads the context and runs its ring to the tail.
+    out->stage = LBBringupSubmit;
+    out->schedulerStatus = lb_guc_scheduler_encode(&context, 1, 1, LBGuCSubmit, nullptr, 0x8003, &packet);
+    out->status = out->schedulerStatus == LBGuCSchedulerOK
+        ? lb_guc_ct_post(&_wake, &callbacks, ct, LB_CT_BYTES, &packet.message, 0, LB_GUC_CT_REPLY_US,
+                         &out->submitExchange, sizeof(out->submitExchange), &reply)
+        : static_cast<uint32_t>(LBGucMmioProtocol);
+    if (out->status == LBGucMmioOK) out->schedulerStatus = lb_guc_scheduler_commit(&context, 1, 1, &packet);
+    if (out->status != LBGucMmioOK || out->schedulerStatus != LBGuCSchedulerOK) {
+        if (out->status == LBGucMmioOK) out->status = LBGucMmioProtocol;
+        return;
+    }
+    out->stage = LBBringupComplete;
+    const auto *target = reinterpret_cast<const uint32_t *>(buffer + r.target);
+    const uint64_t begin = clockThunk(this);
+    for (;;) {
+        out->targetValue = __atomic_load_n(target, __ATOMIC_ACQUIRE);
+        out->submitElapsedUs = static_cast<uint32_t>(clockThunk(this) - begin);
+        if (out->targetValue == LB_FIRST_SUBMIT_VALUE) { out->status = LBGucMmioOK; return; }
+        if (out->submitElapsedUs >= LB_FIRST_SUBMIT_TIMEOUT_US) { out->status = LBGucMmioTimeout; return; }
+        if (!sleepThunk(this, 10)) { out->status = LBGucMmioIO; return; }
+    }
 }

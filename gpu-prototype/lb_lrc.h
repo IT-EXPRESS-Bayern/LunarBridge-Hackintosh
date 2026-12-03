@@ -110,6 +110,16 @@ constexpr uint32_t LB_MI_STORE_DWORD_DWORDS = 4;
 // Engine MMIO bases (regs/xe_engine_regs.h): RCS0 and CCS0-3.
 constexpr uint32_t LB_RENDER_RING_BASE = 0x02000;
 constexpr uint32_t LB_COMPUTE_RING_BASE[4] = {0x1a000, 0x1c000, 0x1e000, 0x26000};
+// Engine bring-up writes of hw_engine_init() under GuC submission for RCS0:
+// reg_sr defaults (RING_CMD_CCTL with the Xe2 uncached MOCS index 3 for read
+// and write, CSFE_CHICKEN1 priority memory read, both masked) and
+// xe_hw_engine_enable_ring(): HWSTAM, HWS_PGA, RING_MODE legacy-mode off,
+// RING_MI_MODE STOP_RING clear.
+constexpr uint32_t LB_ENGINE_ENABLE_WRITES = 6;
+constexpr uint32_t LB_RING_MI_MODE_REG = 0x9c, LB_RING_HWS_PGA = 0x80, LB_RING_HWSTAM = 0x98;
+constexpr uint32_t LB_RING_MODE = 0x29c, LB_RING_CMD_CCTL = 0xc4, LB_CSFE_CHICKEN1 = 0xd4;
+constexpr uint32_t LB_XE2_MOCS_UC_INDEX = 3;
+struct LBEngineWrite { uint32_t offset, value; };
 // set_offsets() over xe2_rcs_offsets / xe2_xcs_offsets: the LRI skeleton of
 // an engine context image, ending in MI_BATCH_BUFFER_END | 1. The render
 // table reaches dword 0x4a, the compute (xcs) table dword 0x34.
@@ -194,6 +204,8 @@ LNL_API uint32_t lb_lrc_skeleton(uint32_t engineClass, uint32_t mmioBase, uint32
                                 uint32_t dwordCapacity, uint32_t *dwords);
 // emit_store_imm_ggtt(): one MI_STORE_DATA_IMM of `value` to a dword-aligned
 // GGTT address, 4 dwords. Valid in a ring or privileged batch only.
+LNL_API uint32_t lb_engine_enable_writes(uint32_t mmioBase, uint32_t hwspGgtt,
+                                        LBEngineWrite out[LB_ENGINE_ENABLE_WRITES]);
 LNL_API uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
                                        uint32_t out[LB_MI_STORE_DWORD_DWORDS]);
 }

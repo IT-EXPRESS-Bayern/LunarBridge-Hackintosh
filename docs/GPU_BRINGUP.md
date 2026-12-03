@@ -124,21 +124,47 @@ folgt wie in `xe_uc_load_hw()` der zweite Ladevorgang: GuC-Reset über `GDRST`
 MIA-Kern im Reset melden), diese ADS mit der CCS-Maske aus FUSE4 (die Topologie
 wird jetzt auch im Bring-up unter dem Wake gelesen), dasselbe Image mit
 gesperrtem WOPCM erneut laden, CT mit frischen Deskriptoren registrieren und ein
-zweiter Roundtrip (Fence 2). 10 heißt nun: auch der zweite Ladevorgang ist
-bestätigt (`LBGuCReloaded`). Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
+zweiter Roundtrip (Fence 2). Zwischen Reset und Neuladen wird RCS0 wie in
+`hw_engine_init()` vorbereitet: `RING_CMD_CCTL` (MOCS-Index 3), `CSFE_CHICKEN1`
+(Priority Mem Read), `HWSTAM`, `HWS_PGA` (eigene Statusseite), `RING_MODE`
+ohne Legacy-Modus und `RING_MI_MODE` ohne `STOP_RING`; nur genau diese
+Schreibwerte sind erlaubt.
+
+Danach folgt die erste Ausführung: ein Render-Kontext ohne Default-LRC wie
+`empty_lrc_data()` (Register-Skelett aus `xe2_rcs_offsets`, Ring 16 KiB,
+leere PPGTT-Wurzel, ASID 1), dessen Ring Arbitration-Enable und ein
+`MI_STORE_DATA_IMM` mit GGTT-Adresse auf eine Zielseite enthält. Die GuC
+bekommt `REGISTER_CONTEXT` (Kontext-ID 1, Klasse Render, Maske 1),
+`SCHED_CONTEXT_MODE_SET` mit Warten auf `SCHED_CONTEXT_MODE_DONE` und
+`SCHED_CONTEXT` als Fast Requests. Die CPU fragt die Zielseite bis 100 ms ab.
+10 heißt nun: der Wert `0x4c420001` steht im Speicher (`LBGPUCommandExecuted`).
+Das ist der erste Nachweis ausgeführter GPU-Arbeit, sobald es auf dem Ziel
+erscheint. Globale MOCS-Tabelle, GT-Workarounds und Default-LRC-Aufzeichnung
+fehlen noch; sie können diesen Schritt auf echter Hardware verhindern.
+
+Die Wartefunktion des Kext akzeptierte bisher nur 1-ms-Schlafschritte, die
+GuC-MMIO- und CT-Abfragen warten aber in 10-µs-Schritten: jeder solche Poll wäre
+auf der Hardware als IO-Fehler geendet, sobald die Antwort nicht sofort da war.
+Kurze Schritte laufen jetzt als begrenzte Warteschleife. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
 Bindung nie mehr freigegeben (`LBGuCResourcesQuarantined`).
 
 Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
 3 Identität, 4 Wake, 5 PAT, 6 GGTT, 7 Ladeplan, 8 Laden, 9 Freigabe,
 10 fertig mit beiden Ladevorgängen, 11 CT-Registrierung,
 12 hwconfig, 13 CT-Roundtrip, 14 GuC-Reset, 15 volle ADS, 16 Neuladen,
-17 CT-Registrierung nach dem Neuladen, 18 zweiter CT-Roundtrip), `LBGuCBringupStatus`, `LBGuCLoaded`,
+17 CT-Registrierung nach dem Neuladen, 18 zweiter CT-Roundtrip, 19 RCS0
+vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
+22 Scheduling einschalten, 23 Einreichen, 24 Ergebnis abfragen), `LBGuCBringupStatus`, `LBGuCLoaded`,
 `LBGuCState`, `LBGuCBootrom`, `LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
 `LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`, `LBGuCADSAddress`,
 `LBGuCDoorbellsPopulated`, `LBGuCLogAddress`, `LBGuCLogState`,
 `LBGuCResetGDRST`, `LBGuCResetStatus`, `LBGuCCCSMask`, `LBGuCFullADS`,
 `LBGuCReloadState`, `LBGuCReloadFailedStep`, `LBGuCReloadCTStep`,
 `LBGuCReloadCTReply`, `LBGuCReloadExchange`, `LBGuCReloaded`,
+`LBEngineMIMode`, `LBFirstContextDescriptor`, `LBFirstSchedulerStatus`,
+`LBFirstRegisterExchange`, `LBFirstEnableExchange`, `LBFirstEnableEvent`,
+`LBFirstSubmitExchange`, `LBFirstTargetValue`, `LBFirstSubmitElapsedUs`,
+`LBGPUCommandExecuted`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`
