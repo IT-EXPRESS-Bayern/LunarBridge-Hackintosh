@@ -8,11 +8,14 @@
 #include <IOKit/pci/IOPCIDevice.h>
 #endif
 #include "../gpu-prototype/lb_forcewake.h"
+#include "../gpu-prototype/lb_xe2_pat.h"
 #include "../gpu-prototype/lb_diagnostics.h"
 
 // A sleepable service lock serializes all calls. This adapter owns the BAR
 // mapping and exclusive provider open until its own request is released.
 // It never changes PCI command, power state, firmware, GGTT or engine registers.
+// With the separate PAT opt-in it also programs the graphics-GT PAT table, and
+// only inside the held wake: the PAT offsets and MCR steering open for that run.
 class LBForceWakeAdapter {
     IOPCIDevice *_pci = nullptr;
     IOService *_owner = nullptr;
@@ -23,6 +26,10 @@ class LBForceWakeAdapter {
     LBForceWakeState _wake{};
     LBForceWakeInfo _info{};
     bool _opened = false;
+    bool _patWindow = false;
+    uint32_t _patStatus = LB_PAT_NOT_ATTEMPTED;
+    LBPatRun _patRun{};
+    void programPat();
     bool guard(uint32_t offset);
     bool read32(uint32_t offset, uint32_t *value);
     bool write32(uint32_t offset, uint32_t value);
@@ -36,8 +43,11 @@ class LBForceWakeAdapter {
 public:
     void initialize();
     // The MMIO sample already requires four LNL dummy writes before each read.
-    void sample(IOPCIDevice *, IOService *, bool forcewake, LBDeviceSnapshot *);
+    void sample(IOPCIDevice *, IOService *, bool forcewake, LBDeviceSnapshot *,
+                bool programPat = false);
     uint32_t reset();
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }
+    uint32_t patStatus() const { return _patStatus; }
+    const LBPatRun &patRun() const { return _patRun; }
 };

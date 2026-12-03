@@ -314,6 +314,11 @@
       "path": "macos-tahoe/xnu-12377.121.6/bsd/sys/csr.h",
       "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-12377.121.6/bsd/sys/csr.h",
       "sha256": "1787401f91a9d294b6ae18b49595c2d0a56ade74206707260dae42d0abf5d5a3"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_gt_mcr.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_gt_mcr.c",
+      "sha256": "d624d3a65cbd7728615d4b614471ea7eceb00d2332782bbe2d2792e899a84591"
     }
   ]
 }

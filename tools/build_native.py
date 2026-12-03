@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--debug-log', action='store_true')
     parser.add_argument('--mmio-read', action='store_true', help='Opt in to the guarded one-time GMD register sample')
     parser.add_argument('--dma-prepare', action='store_true', help='Opt in to device-mapper DMA preparation; no GPU binding or submission')
+    parser.add_argument('--pat-program', action='store_true', help='Opt in to programming and reading back the graphics-GT PAT inside the forcewake probe')
     parser.add_argument('--forcewake-probe', action='store_true', help='Opt in to a bounded main-GT wake/release handshake; includes LNL GMD read flush writes')
     args = parser.parse_args()
     if sys.platform != 'darwin':
@@ -69,8 +70,9 @@ def main():
     info = plistlib.loads((root/'native/Info.plist').read_bytes())
     personality = info['IOKitPersonalities']['LunarBridgeArc130VSamsungDiagnostic']
     personality['LBDebugLogging'] = args.debug_log
-    personality['LBEnableMMIORead'] = args.mmio_read or args.forcewake_probe
-    personality['LBEnableForceWakeProbe'] = args.forcewake_probe
+    personality['LBEnableMMIORead'] = args.mmio_read or args.forcewake_probe or args.pat_program
+    personality['LBEnableForceWakeProbe'] = args.forcewake_probe or args.pat_program
+    personality['LBEnablePATProgramming'] = args.pat_program
     personality['LBEnableDMAPreparation'] = args.dma_prepare
     (kext/'Contents/Info.plist').write_bytes(plistlib.dumps(info, sort_keys=False))
     report = {'artifact': 'LunarBridge.kext', 'stage': 'unsigned native diagnostic build',

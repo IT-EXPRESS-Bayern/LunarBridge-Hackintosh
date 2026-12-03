@@ -106,3 +106,8 @@ extern "C" uint32_t lb_forcewake_put(LBForceWakeState *s, const LBRegisterIO *io
 extern "C" int lb_forcewake_drained(const LBForceWakeState *s) {
     return valid(s) && !s->owned && !s->references;
 }
+
+extern "C" int lb_forcewake_held(const LBForceWakeState *state) {
+    return state && state->magic == LB_FW_STATE_MAGIC && state->references && state->owned &&
+           state->awake && !state->unresolved;
+}

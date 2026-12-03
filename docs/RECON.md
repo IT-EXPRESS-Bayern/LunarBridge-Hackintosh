@@ -27,7 +27,7 @@ Lauf grün.
 | Stufe | Was sie feststellt | Läuft |
 | --- | --- | --- |
 | `environment` | Toolchain, OS, SIP-Status, `boot-args` | überall; die macOS-Abfragen nur dort |
-| `repository` | Commit, Arbeitsbaum, SHA-256 aller 63 gepinnten Quellen, dazu beide Bibliotheken und 15 Testsuiten | überall |
+| `repository` | Commit, Arbeitsbaum, SHA-256 aller 64 gepinnten Quellen, dazu beide Bibliotheken und 15 Testsuiten | überall |
 | `interface` | Xe-uAPI gegen den macOS-Kontrakt, kompilierte Tabelle gegen die Quellen | überall |
 | `portplan` | was die portierten PAT- und LRC-Module programmieren **würden** | überall |
 | `extract` | die Hardwarefakten neu hergeleitet, jede mit Zeilenzitat | überall |
@@ -67,9 +67,9 @@ Zahlenwert im Port lässt sich auf eine Zeile Upstream zurückführen.
 Er beweist **nicht**: irgendetwas über Hardware. `R99` steht in jedem Bericht
 und sagt genau das: kein Register geschrieben, keine Queue registriert, kein
 Metal-Gerät erzeugt. Die Reihenfolge der nächsten Schritte steht als `next_step`
-an `R14` — `lb_guc_load_execute` und den PAT-Plan hinter der Opt-in-Probe in
-den Forcewake-Adapter des Kexts einhängen, danach die Registrierung der
-CT-Puffer.
+an `R14` — ein Lauf auf dem Zielgerät mit `LBEnablePATProgramming` für die
+erste PAT-Lesekontrolle, dann die GGTT-Bindung des GuC-Images, damit der Kext
+`lb_guc_load_execute` aufrufen kann, danach die Registrierung der CT-Puffer.
 
 ## Die Befund-Kennungen
 

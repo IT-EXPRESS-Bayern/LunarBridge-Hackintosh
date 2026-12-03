@@ -284,8 +284,7 @@ extern "C" uint32_t lb_guc_load_execute(const LBGucLoadPlan *plan, const LBForce
         overlap(out, sizeof(*out), plan, sizeof(*plan)) || !io || !io->context ||
         !io->read32 || !io->write32 || !io->sleepUs || !io->nowUs) return LBGucLoadBadInput;
     // The caller's lease must be the live, resolved one lb_forcewake_get() made.
-    if (!wake || wake->magic != LB_FW_STATE_MAGIC || !wake->references || !wake->owned ||
-        !wake->awake || wake->unresolved) return LBGucLoadNotAwake;
+    if (!lb_forcewake_held(wake)) return LBGucLoadNotAwake;
     if (plan->observedSteps > LB_GUC_LOAD_MAX_OBSERVED) return LBGucLoadBadInput;
     for (uint32_t i = 0; i < plan->stepCount; ++i)
         if (!allowed_offset(plan->steps[i].offset) ||

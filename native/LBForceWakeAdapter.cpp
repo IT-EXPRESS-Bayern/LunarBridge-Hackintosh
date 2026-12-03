@@ -37,10 +37,21 @@ bool LBForceWakeAdapter::guard(uint32_t offset) {
            (command & 2) && pmcsr != 0xffff && !(pmcsr & 3) && _pci->getPowerState() == 2;
 }
 
+static bool LBPatOffset(uint32_t offset) {
+    if (offset == LB_PAT_ATS_OFFSET) return true;
+    for (uint32_t i = 0; i < LB_PAT_ENTRIES; ++i) {
+        uint32_t entry = 0;
+        if (lb_xe2_pat_register_offset(i, &entry) == LBPatOK && entry == offset) return true;
+    }
+    return false;
+}
+
 bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
-    // No user-supplied offsets: exactly GMD main/media and FW CTL/ACK.
+    // No user-supplied offsets: exactly GMD main/media and FW CTL/ACK, plus
+    // the PAT readback and steering semaphore while a PAT run holds the wake.
+    const bool pat = _patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset));
     if (!value || (offset != 0xd8c && offset != 0x380d8c &&
-                   offset != LB_FW_CONTROL && offset != LB_FW_ACK) ||
+                   offset != LB_FW_CONTROL && offset != LB_FW_ACK && !pat) ||
         !guard(offset) || !guard(LB_LNL_READ_FLUSH) ||
         _info.flushWrites > UINT32_MAX - 4) return false;
     // WA15015404425: four root-tile dummy writes BEFORE EVERY MMIO read.
@@ -55,8 +66,12 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
 }
 
 bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
-    if (offset != LB_FW_CONTROL || (value != LB_FW_REQUEST && value != LB_FW_RELEASE) ||
-        !guard(offset)) return false;
+    const bool wake = offset == LB_FW_CONTROL && (value == LB_FW_REQUEST || value == LB_FW_RELEASE);
+    // PAT values are checked against the pinned table by lb_xe2_pat_execute.
+    const bool pat = _patWindow &&
+        ((offset == LB_PAT_STEER_SEMAPHORE && value == 1) ||
+         (offset == LB_PAT_MCR_SELECTOR && value == LB_PAT_MCR_MULTICAST) || LBPatOffset(offset));
+    if ((!wake && !pat) || !guard(offset)) return false;
     return LBAdapterWrite32(_base, offset, value);
 }
 
@@ -82,6 +97,17 @@ LBRegisterIO LBForceWakeAdapter::io() {
     return {this, readThunk, writeThunk, sleepThunk, clockThunk};
 }
 
+void LBForceWakeAdapter::programPat() {
+    LBPatPlan plan{};
+    _patStatus = lb_xe2_pat_plan(_info.graphicsIP, LBPatGraphicsGt, 0, _map->getLength(),
+                                 &plan, sizeof(plan));
+    if (_patStatus != LBPatOK) return;
+    auto callbacks = io();
+    _patWindow = true;
+    _patStatus = lb_xe2_pat_execute(&plan, &_wake, &callbacks, &_patRun, sizeof(_patRun));
+    _patWindow = false;
+}
+
 void LBForceWakeAdapter::update() {
     _info.reads = _wake.reads + _gmdReads;
     _info.requestWrites = _wake.writes;
@@ -103,7 +129,7 @@ void LBForceWakeAdapter::closeMapping() {
 }
 
 void LBForceWakeAdapter::sample(IOPCIDevice *pci, IOService *owner, bool forcewake,
-                               LBDeviceSnapshot *snapshot) {
+                               LBDeviceSnapshot *snapshot, bool patOptIn) {
     _info.enabled = forcewake ? 1u : 0u;
     if (!pci || !owner || !snapshot || !drained() || _info.attempted) return;
     _info.preflight = snapshot->policy;
@@ -162,6 +188,7 @@ void LBForceWakeAdapter::sample(IOPCIDevice *pci, IOService *owner, bool forcewa
         } else {
             auto callbacks = io();
             _info.primaryStatus = lb_forcewake_get(&_wake, &callbacks);
+            if (patOptIn && _info.primaryStatus == LBWakeOK) programPat();
             // An error from get may follow a request write. Cleanup is mandatory.
             _info.cleanupStatus = _wake.owned ? lb_forcewake_put(&_wake, &callbacks) : LBWakeIdle;
             _info.completed = _info.primaryStatus == LBWakeOK && _info.cleanupStatus == LBWakeOK;

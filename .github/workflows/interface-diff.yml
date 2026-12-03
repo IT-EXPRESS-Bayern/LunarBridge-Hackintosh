@@ -69,6 +69,7 @@ jobs:
             gpu-prototype/lb_arc_interface.cpp gpu-prototype/lb_xe2_pat.cpp \
             gpu-prototype/lb_lrc.cpp gpu-prototype/lb_ppgtt.cpp \
             gpu-prototype/lb_guc_firmware.cpp gpu-prototype/lb_guc_load.cpp \
+            gpu-prototype/lb_forcewake.cpp \
             -o build/interface/libarcinterface.so
       - name: Run the interface contract tests
         run: |

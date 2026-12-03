@@ -74,6 +74,11 @@ void LunarBridgePCI::publishSnapshot() {
     setProperty("LBForceWakeCleanupStatus", wake.cleanupStatus, 32);
     setProperty("LBForceWakeResourcesRetained", wake.resourcesRetained != 0);
     setProperty("LBLunarLakeReadFlushWrites", wake.flushWrites, 32);
+    const auto &pat = _forcewake.patRun();
+    setProperty("LBPATStatus", _forcewake.patStatus(), 32);
+    setProperty("LBPATProgrammedAndVerified", _forcewake.patStatus() == LBPatOK);
+    setProperty("LBPATSemaphoreAcquires", pat.semaphores, 32);
+    setProperty("LBPATFirstMismatch", pat.firstMismatch, 32);
 }
 
 bool LunarBridgePCI::start(IOService *provider) {
@@ -108,6 +113,9 @@ bool LunarBridgePCI::start(IOService *provider) {
     auto optIn = OSDynamicCast(OSBoolean, getProperty("LBEnableMMIORead"));
     auto wakeOptIn = OSDynamicCast(OSBoolean, getProperty("LBEnableForceWakeProbe"));
     const bool wakeEnabled = wakeOptIn && wakeOptIn->isTrue();
+    // PAT programming is a separate opt-in and only runs inside a held wake.
+    auto patOptIn = OSDynamicCast(OSBoolean, getProperty("LBEnablePATProgramming"));
+    const bool patEnabled = wakeEnabled && patOptIn && patOptIn->isTrue();
     const bool enabled = (optIn && optIn->isTrue()) || wakeEnabled;
     _snapshot.flags = (pmPresent ? 1u : 0u) | (enabled ? 2u : 0u) |
                       (_dmaProbe ? 32u : 0u) | (wakeEnabled ? 64u : 0u);
@@ -117,7 +125,7 @@ bool LunarBridgePCI::start(IOService *provider) {
     uint32_t gfxOffset = 0, mediaOffset = 0;
     _snapshot.policy = lb_mmio_preflight(&input, _snapshot.barBytes, &gfxOffset, &mediaOffset);
     IOLockLock(_hardwareLock);
-    _forcewake.sample(pci, this, wakeEnabled, &_snapshot);
+    _forcewake.sample(pci, this, wakeEnabled, &_snapshot, patEnabled);
     if (!_forcewake.drained()) {
         // Exactly one service reference owns a possibly active request, BAR
         // mapping and provider-open token. A failed put must not unload them.

@@ -31,6 +31,7 @@
             <key>LBEnableMMIORead</key><false/>
       <key>LBEnableDMAPreparation</key><false/>
       <key>LBEnableForceWakeProbe</key><false/>
+      <key>LBEnablePATProgramming</key><false/>
             <key>LBDebugLogging</key><false/>
         </dict>
     </dict>

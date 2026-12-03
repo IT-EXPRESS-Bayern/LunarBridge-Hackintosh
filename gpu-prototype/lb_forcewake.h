@@ -50,4 +50,6 @@ LNL_API uint32_t lb_forcewake_init(LBForceWakeState *state);
 LNL_API uint32_t lb_forcewake_get(LBForceWakeState *state, const LBRegisterIO *io);
 LNL_API uint32_t lb_forcewake_put(LBForceWakeState *state, const LBRegisterIO *io);
 LNL_API int lb_forcewake_drained(const LBForceWakeState *state);
+// True only for the live, resolved lease lb_forcewake_get() made.
+LNL_API int lb_forcewake_held(const LBForceWakeState *state);
 }

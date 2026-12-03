@@ -62,7 +62,8 @@ LIBRARY_SOURCES = ('gpu-prototype/lb_gpu_memory.cpp', 'gpu-prototype/lb_ggtt_pla
                    'gpu-prototype/lb_guc_transport.cpp', 'gpu-prototype/lb_guc_scheduler.cpp',
                    'gpu-prototype/lb_arc_interface.cpp', 'gpu-prototype/lb_xe2_pat.cpp',
                    'gpu-prototype/lb_lrc.cpp', 'gpu-prototype/lb_ppgtt.cpp',
-                   'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp')
+                   'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp',
+                   'gpu-prototype/lb_forcewake.cpp')
 # The host-test library: the same modules plus the IOKit-facing code behind its
 # fake adapters. Mirrors gpu-prototype/build_gpu.py without the Windows entry.
 HOST_SOURCES = ('gpu-prototype/lnl_platform.cpp', 'gpu-prototype/lb_diagnostics.cpp',
@@ -114,8 +115,9 @@ NESTED_MARKER = 'LB_RECON_IN_SUITE'
 # still missing in it. An empty gap means the group needs nothing further here.
 PORT_COVERAGE = {
     'device': (('native/LunarBridgeDriver.cpp', 'gpu-prototype/LunarLakePCIProbe.cpp'), ''),
-    'pat': (('gpu-prototype/lb_xe2_pat.cpp',),
-            'the plan is never written: no readback from a loaded driver'),
+    'pat': (('gpu-prototype/lb_xe2_pat.cpp', 'native/LBForceWakeAdapter.cpp'),
+            'the kext programs and reads back the plan under the MCR semaphore behind '
+            'LBEnablePATProgramming; no readback from target hardware yet'),
     'lrc': (('gpu-prototype/lb_lrc.cpp',),
             'the context image is built in RAM and never submitted'),
     'pagetables': (('gpu-prototype/lb_ggtt_plan.cpp', 'gpu-prototype/lb_ppgtt.cpp'),
@@ -742,8 +744,9 @@ def findings(record: dict) -> list[dict]:
             {'coverage': coverage,
              'guc_firmware_version': (extract['facts'].get('guc', {})
                                       .get('lunarlake_guc_version', {}).get('value'))},
-            'order: wire lb_guc_load_execute and the PAT plan into the kext forcewake adapter '
-            'behind the opt-in probe, then CT buffer registration')
+            'order: a target run with LBEnablePATProgramming for the first PAT readback, '
+            'then GGTT binding of the GuC image so the kext can call lb_guc_load_execute, '
+            'then CT buffer registration')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):
