@@ -17,6 +17,16 @@
 > but the project is not abandoned: issues and pull requests are still read and
 > contributions are welcome.
 
+The [offline recovery graphics analysis](docs/RECOVERY_GRAPHICS.md) records
+actual Metal/IOAccelerator observations, an original read-only parser, 32 synthetic format tests and reproducible steps
+for contributors. The source image was inspected on Windows before installing
+macOS; native Arc acceleration remains unqualified.
+
+The subsequent [IOKit call investigation](docs/IOACCEL_CALLS.md) records 78 call
+sites from 216 functions, connection types and concrete structure sizes for
+Device, Shared Memory and Command Queue. An additional read-only tool and 24
+synthetic tests make these findings reproducible.
+
 LunarBridge currently provides a built **native diagnostic Kext**, tracker and
 trace tools, an OpenCore installer with rollback, and tested CPU-side Xe2 shader
 and memory components. **Native Arc 130V GPU execution, a Metal provider and
