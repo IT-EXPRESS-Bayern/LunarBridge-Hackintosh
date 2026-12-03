@@ -4,12 +4,18 @@
 ![Ziel: Arc 130V / Xe2](https://img.shields.io/badge/Target-Arc%20130V%20%2F%20Xe2-007ec6)
 ![Plattform: Lunar Lake](https://img.shields.io/badge/Platform-Lunar%20Lake-007ec6)
 ![Stand: Experimentell](https://img.shields.io/badge/Stage-Experimental-orange)
+[![Contributors](https://img.shields.io/github/contributors/IT-EXPRESS-Bayern/LunarBridge-Hackintosh)](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh/graphs/contributors)
+![Status: Weiterentwicklung im Hintergrund](https://img.shields.io/badge/Status-Weiterentwicklung%20im%20Hintergrund-yellow)
 
 # LunarBridge
 
 **Native macOS-Treiberentwicklung für Intel Lunar Lake und Arc 130V.**
 
 [English](README.md) · [Repository](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh) · [Geprüfter Stand](docs/VALIDATION.md)
+
+> **Projektstatus:** LunarBridge wird im Hintergrund weitergeführt. Neue Stände kommen
+> seltener, das Projekt ist aber nicht eingestellt: Issues und Pull Requests werden
+> weiterhin gelesen, Beiträge sind willkommen.
 
 LunarBridge liefert derzeit eine gebaute **native Diagnose-Kext**, Tracker und
 Trace-Werkzeuge, einen OpenCore-Installer mit Rücknahme und geprüfte CPU-seitige
@@ -137,27 +143,19 @@ begrenzte Ereignisse und Fehlerauswertung; die [Diagnose-Issue-Vorlage](.github/
 ordnet Berichte ihrem Quellstand und ihrer Phase zu.
 
 Firmware-UEFI-Secure-Boot ist für den ersten nativen Versuch zurückgestellt;
-das strenge Profil bleibt zur späteren Qualifikation in den separaten
-[OpenCore-Testprofilen](https://github.com/IT-EXPRESS-Bayern/LunarBridge-OpenCore/blob/main/docs/TEST_PROFILES.md)
-erhalten. SIP und AMFI bleiben im Testplan aktiviert. Startauswahl, Firmware-Vertrauen,
+das strenge Profil bleibt zur späteren Qualifikation in den OpenCore-Testprofilen
+erhalten, die außerhalb dieses Repositorys gepflegt werden. SIP und AMFI bleiben im Testplan aktiviert. Startauswahl, Firmware-Vertrauen,
 Installation auf der externen SSD, Display und Standby brauchen weiterhin
 tatsächliche Samsung-Proben.
 
-## Sieben eigenständige Module
+## Module
 
 Hardwaretreiber bleiben getrennte Bundles; Kompatibilitätswerkzeuge sind
-Userland-Module. Jedes größere Modul hat ein eigenes Repository und eigene
-Prüfungen. Die Paketgrenzen stehen in [Treibermodule](docs/DRIVER_MODULES.md).
-
-| Modul | Repository |
-| --- | --- |
-| Grafik, Diagnosen und Grafik-Installer | [LunarBridge-Hackintosh](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh) |
-| I2C, GPIO und HID | [LunarBridge-I2C](https://github.com/IT-EXPRESS-Bayern/LunarBridge-I2C) |
-| HDR und Samsung-Einstellungen | [LunarBridge-HDR-Samsung](https://github.com/IT-EXPRESS-Bayern/LunarBridge-HDR-Samsung) |
-| Native Softwarekompatibilität | [LunarBridge-Native-Compatibility](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Native-Compatibility) |
-| Windows-Programme / Wine | [LunarBridge-Windows-Compatibility](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Windows-Compatibility) |
-| IPU7 / OV02E10 Kamera | [LunarBridge-Camera](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Camera) |
-| OpenCore, Dualboot und Vertrauenskette | [LunarBridge-OpenCore](https://github.com/IT-EXPRESS-Bayern/LunarBridge-OpenCore) |
+Userland-Module. Die Paketgrenzen stehen in [Treibermodule](docs/DRIVER_MODULES.md).
+Dieses Repository enthält Grafik, Diagnosen und den Grafik-Installer. Die
+übrigen Module (I2C/GPIO/HID, HDR und Samsung-Einstellungen, native und
+Windows-Softwarekompatibilität, IPU7-Kamera, OpenCore und Dualboot) werden im
+Hintergrund weitergeführt und sind derzeit nicht veröffentlicht.
 
 ## Community-Entwicklung und spätere Grafikports
 
@@ -168,6 +166,12 @@ beschreibt Wiederverwendung, generationsabhängige Arbeit, Tests und Lizenzen.
 Nach Fertigstellung und Qualifikation des ersten nativen Arc-130V-Pfads sollen
 weitere Grafikeinheiten folgen. Jeder Port braucht eigene Geräte-, ABI- und
 Firmwareverträge sowie einen tatsächlichen Hardware-Nachweis.
+
+## Mitwirkende
+
+[![Contributors](https://contrib.rocks/image?repo=IT-EXPRESS-Bayern/LunarBridge-Hackintosh)](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh/graphs/contributors)
+
+Beiträge jeder Größe sind willkommen, siehe [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Lizenz und Upstream-Arbeit
 

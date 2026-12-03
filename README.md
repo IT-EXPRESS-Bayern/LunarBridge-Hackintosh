@@ -4,12 +4,18 @@
 ![Target: Arc 130V / Xe2](https://img.shields.io/badge/Target-Arc%20130V%20%2F%20Xe2-007ec6)
 ![Platform: Lunar Lake](https://img.shields.io/badge/Platform-Lunar%20Lake-007ec6)
 ![Stage: Experimental](https://img.shields.io/badge/Stage-Experimental-orange)
+[![Contributors](https://img.shields.io/github/contributors/IT-EXPRESS-Bayern/LunarBridge-Hackintosh)](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh/graphs/contributors)
+![Status: background development](https://img.shields.io/badge/Status-background%20development-yellow)
 
 # LunarBridge
 
 **Native macOS driver research for Intel Lunar Lake and Arc 130V.**
 
 [Deutsch](README.de.md) · [Repository](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh) · [Verified evidence](docs/VALIDATION.md)
+
+> **Project status:** LunarBridge continues in the background. Updates come less often,
+> but the project is not abandoned: issues and pull requests are still read and
+> contributions are welcome.
 
 LunarBridge currently provides a built **native diagnostic Kext**, tracker and
 trace tools, an OpenCore installer with rollback, and tested CPU-side Xe2 shader
@@ -133,26 +139,19 @@ bounded events and failure triage; the [diagnostic issue template](.github/ISSUE
 keeps reports tied to their source and phase.
 
 Firmware UEFI Secure Boot is deferred for the first native attempt, with the
-strict profile retained for later qualification in the separate
-[OpenCore test profiles](https://github.com/IT-EXPRESS-Bayern/LunarBridge-OpenCore/blob/main/docs/TEST_PROFILES.md).
+strict profile retained for later qualification in the OpenCore test profiles,
+which are maintained outside this repository.
 SIP and AMFI remain enabled in the test plan. Boot selection, firmware trust, external-SSD
 installation, display and sleep/wake still need actual Samsung tests.
 
-## Seven independent modules
+## Modules
 
 Hardware drivers remain separate bundles; compatibility tools remain user-space
-modules. Each larger module has its own repository and validation. Package
-boundaries are documented in [driver modules](docs/DRIVER_MODULES.md).
-
-| Module | Repository |
-| --- | --- |
-| Graphics, diagnostics and graphics installer | [LunarBridge-Hackintosh](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh) |
-| I2C, GPIO and HID | [LunarBridge-I2C](https://github.com/IT-EXPRESS-Bayern/LunarBridge-I2C) |
-| HDR and Samsung settings | [LunarBridge-HDR-Samsung](https://github.com/IT-EXPRESS-Bayern/LunarBridge-HDR-Samsung) |
-| Native application compatibility | [LunarBridge-Native-Compatibility](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Native-Compatibility) |
-| Windows executables / Wine | [LunarBridge-Windows-Compatibility](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Windows-Compatibility) |
-| IPU7 / OV02E10 camera | [LunarBridge-Camera](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Camera) |
-| OpenCore, dual boot and trust chain | [LunarBridge-OpenCore](https://github.com/IT-EXPRESS-Bayern/LunarBridge-OpenCore) |
+modules. Package boundaries are documented in [driver modules](docs/DRIVER_MODULES.md).
+This repository contains graphics, diagnostics and the graphics installer. The
+other modules (I2C/GPIO/HID, HDR and Samsung settings, native and Windows
+application compatibility, IPU7 camera, OpenCore and dual boot) continue in the
+background and are currently not published.
 
 ## Community development and future GPU ports
 
@@ -163,6 +162,12 @@ generation-specific work, tests and licensing. After the initial native Arc
 130V path is completed and qualified, other graphics units are intended follow-up
 targets. Each port needs its own device, ABI and firmware contracts plus actual
 hardware evidence.
+
+## Contributors
+
+[![Contributors](https://contrib.rocks/image?repo=IT-EXPRESS-Bayern/LunarBridge-Hackintosh)](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh/graphs/contributors)
+
+Contributions of any size are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License and upstream work
 
