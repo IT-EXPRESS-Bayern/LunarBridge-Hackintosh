@@ -132,8 +132,11 @@ Schreibwerte sind erlaubt.
 
 Danach folgt die erste Ausführung: ein Render-Kontext ohne Default-LRC wie
 `empty_lrc_data()` (Register-Skelett aus `xe2_rcs_offsets`, Ring 16 KiB,
-leere PPGTT-Wurzel, ASID 1), dessen Ring Arbitration-Enable und ein
-`MI_STORE_DATA_IMM` mit GGTT-Adresse auf eine Zielseite enthält. Die GuC
+leere PPGTT-Wurzel, ASID 1), dessen Ring Arbitration-Enable, vier
+`MI_COPY_MEM_MEM` (Muster `0x5a3c000i` von Offset `0x100` nach `0x200` der
+Zielseite, also GPU-Lesen und -Schreiben über die GGTT) und zuletzt ein
+`MI_STORE_DATA_IMM` als Markierung enthält. Erst wenn die Markierung da ist,
+werden die kopierten Wörter verglichen (`LBFirstCopiedWords`). Die GuC
 bekommt `REGISTER_CONTEXT` (Kontext-ID 1, Klasse Render, Maske 1),
 `SCHED_CONTEXT_MODE_SET` mit Warten auf `SCHED_CONTEXT_MODE_DONE` und
 `SCHED_CONTEXT` als Fast Requests. Die CPU fragt die Zielseite bis 100 ms ab.
@@ -181,7 +184,7 @@ vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
 `LBMOCSStatus`, `LBMOCSProgrammedAndVerified`, `LBEngineMIMode`, `LBFirstContextDescriptor`, `LBFirstSchedulerStatus`,
 `LBFirstRegisterExchange`, `LBFirstEnableExchange`, `LBFirstEnableEvent`,
 `LBFirstSubmitExchange`, `LBFirstTargetValue`, `LBFirstSubmitElapsedUs`,
-`LBGPUCommandExecuted`,
+`LBFirstCopiedWords`, `LBGPUCommandExecuted`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`

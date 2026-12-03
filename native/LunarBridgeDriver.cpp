@@ -372,6 +372,7 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBFirstSubmitExchange", &_bringup.submitExchange, sizeof(_bringup.submitExchange));
     setProperty("LBFirstTargetValue", _bringup.targetValue, 32);
     setProperty("LBFirstSubmitElapsedUs", _bringup.submitElapsedUs, 32);
+    setProperty("LBFirstCopiedWords", _bringup.copied, sizeof(_bringup.copied));
     setProperty("LBGPUCommandExecuted", st == LBBringupDone && _bringup.targetValue == LB_FIRST_SUBMIT_VALUE);
     setProperty("LBGuCCTExchange", &_bringup.exchange, sizeof(_bringup.exchange));
     setProperty("LBGuCHwconfigStep", _bringup.hwconfig.step, 32);

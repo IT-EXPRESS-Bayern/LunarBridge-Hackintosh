@@ -107,6 +107,10 @@ constexpr uint32_t LB_MI_LOAD_REGISTER_IMM = 0x22u << 23;
 constexpr uint32_t LB_MI_LRI_LRM_CS_MMIO = 1u << 19, LB_MI_LRI_FORCE_POSTED = 1u << 12;
 constexpr uint32_t LB_MI_STORE_DATA_IMM = 0x20u << 23, LB_MI_SDI_GGTT = 1u << 22;
 constexpr uint32_t LB_MI_STORE_DWORD_DWORDS = 4;
+// MI_COPY_MEM_MEM (opcode 0x2e, 5 dwords) with both addresses in the GGTT.
+constexpr uint32_t LB_MI_COPY_MEM_MEM = (0x2eu << 23) | (5 - 2);
+constexpr uint32_t LB_MI_COPY_SRC_GGTT = 1u << 22, LB_MI_COPY_DST_GGTT = 1u << 21;
+constexpr uint32_t LB_MI_COPY_DWORD_DWORDS = 5;
 // Engine MMIO bases (regs/xe_engine_regs.h): RCS0 and CCS0-3.
 constexpr uint32_t LB_RENDER_RING_BASE = 0x02000;
 constexpr uint32_t LB_COMPUTE_RING_BASE[4] = {0x1a000, 0x1c000, 0x1e000, 0x26000};
@@ -209,6 +213,9 @@ LNL_API uint32_t lb_lrc_skeleton(uint32_t engineClass, uint32_t mmioBase, uint32
 // GGTT address, 4 dwords. Valid in a ring or privileged batch only.
 LNL_API uint32_t lb_engine_enable_writes(uint32_t mmioBase, uint32_t hwspGgtt,
                                         LBEngineWrite out[LB_ENGINE_ENABLE_WRITES]);
+// One dword copied by the command streamer from one GGTT address to another.
+LNL_API uint32_t lb_mi_copy_dword_ggtt(uint32_t dstGgtt, uint32_t srcGgtt,
+                                      uint32_t out[LB_MI_COPY_DWORD_DWORDS]);
 LNL_API uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
                                        uint32_t out[LB_MI_STORE_DWORD_DWORDS]);
 }

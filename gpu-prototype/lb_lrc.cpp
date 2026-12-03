@@ -310,3 +310,14 @@ extern "C" uint32_t lb_engine_enable_writes(uint32_t mmioBase, uint32_t hwspGgtt
     out[6] = {mmioBase + LB_RING_MI_MODE_REG, masked_disable(LB_RING_STOP_RING)};
     return LBLrcOK;
 }
+
+extern "C" uint32_t lb_mi_copy_dword_ggtt(uint32_t dstGgtt, uint32_t srcGgtt,
+                                         uint32_t out[LB_MI_COPY_DWORD_DWORDS]) {
+    if (!out || ((dstGgtt | srcGgtt) & 3)) return LBLrcInput;
+    out[0] = LB_MI_COPY_MEM_MEM | LB_MI_COPY_SRC_GGTT | LB_MI_COPY_DST_GGTT;
+    out[1] = dstGgtt;
+    out[2] = 0;
+    out[3] = srcGgtt;
+    out[4] = 0;
+    return LBLrcOK;
+}

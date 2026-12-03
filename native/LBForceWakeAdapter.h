@@ -42,6 +42,13 @@ struct LBGucBuffers {
     uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, end, reserved;
     uint64_t pdpDma;
 };
+constexpr uint32_t LB_FIRST_SUBMIT_VALUE = 0x4c420001;  // 'LB', 1
+// The ring first copies LB_FIRST_COPY_DWORDS pattern dwords inside the target
+// page (GPU reads and writes), then stores the marker at its start.
+constexpr uint32_t LB_FIRST_COPY_DWORDS = 4, LB_FIRST_COPY_SRC = 0x100, LB_FIRST_COPY_DST = 0x200;
+constexpr uint32_t LB_FIRST_COPY_PATTERN = 0x5a3c0000;
+constexpr uint32_t LB_FIRST_SUBMIT_TIMEOUT_US = 100000;
+constexpr uint32_t LB_FIRST_CONTEXT_ID = 1;
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
     uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
@@ -61,13 +68,11 @@ struct LBGucBringup {
     LBPatRun mocs;
     uint32_t engineMiMode, lrcGgtt, targetGgtt, targetValue;
     uint32_t schedulerStatus, submitElapsedUs, skeletonDwords, ringTail;
+    uint32_t copied[LB_FIRST_COPY_DWORDS];
     uint64_t descriptor;
     LBGuCSchedulerObservation enableEvent;
     LBGucCtExchange registerExchange, enableExchange, submitExchange;
 };
-constexpr uint32_t LB_FIRST_SUBMIT_VALUE = 0x4c420001;  // 'LB', 1
-constexpr uint32_t LB_FIRST_SUBMIT_TIMEOUT_US = 100000;
-constexpr uint32_t LB_FIRST_CONTEXT_ID = 1;
 
 class LBForceWakeAdapter {
     IOPCIDevice *_pci = nullptr;

@@ -507,13 +507,18 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
     LBLrcImage image{};
     out->status = lb_lrc_layout(LBLrcRenderClass, LB_LRC_DEFAULT_RING_BYTES, 0, &layout, sizeof(layout));
     if (out->status == LBLrcOK && uint64_t(r.lrc) + layout.totalBytes > r.hwsp) out->status = LBLrcRange;
-    uint32_t ring[8] = {};
+    uint32_t ring[32] = {};
     uint32_t dwords = 0;
     if (out->status == LBLrcOK) {
         // Ring: the prologue lb_lrc_build() returns, then the store, then a
         // NOOP pair so the tail stays 8-byte aligned.
         out->status = lb_lrc_build(&layout, out->lrcGgtt, r.pdpDma, 1, 0, &image, sizeof(image));
         for (uint32_t i = 0; out->status == LBLrcOK && i < image.prologueDwords; ++i) ring[dwords++] = image.prologue[i];
+        for (uint32_t i = 0; out->status == LBLrcOK && i < LB_FIRST_COPY_DWORDS; ++i) {
+            out->status = lb_mi_copy_dword_ggtt(out->targetGgtt + LB_FIRST_COPY_DST + 4 * i,
+                                                out->targetGgtt + LB_FIRST_COPY_SRC + 4 * i, ring + dwords);
+            dwords += LB_MI_COPY_DWORD_DWORDS;
+        }
         if (out->status == LBLrcOK)
             out->status = lb_mi_store_dword_ggtt(out->targetGgtt, LB_FIRST_SUBMIT_VALUE, ring + dwords);
         dwords += LB_MI_STORE_DWORD_DWORDS;
@@ -535,6 +540,8 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
     if (out->status != LBLrcOK) return;
     auto *ringWords = reinterpret_cast<uint32_t *>(buffer + r.lrc + layout.ringOffset);
     for (uint32_t i = 0; i < dwords; ++i) ringWords[i] = ring[i];
+    auto *pattern = reinterpret_cast<uint32_t *>(buffer + r.target + LB_FIRST_COPY_SRC);
+    for (uint32_t i = 0; i < LB_FIRST_COPY_DWORDS; ++i) pattern[i] = LB_FIRST_COPY_PATTERN | i;
     out->descriptor = image.descriptor;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
 
@@ -589,7 +596,16 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
     for (;;) {
         out->targetValue = __atomic_load_n(target, __ATOMIC_ACQUIRE);
         out->submitElapsedUs = static_cast<uint32_t>(clockThunk(this) - begin);
-        if (out->targetValue == LB_FIRST_SUBMIT_VALUE) { out->status = LBGucMmioOK; return; }
+        if (out->targetValue == LB_FIRST_SUBMIT_VALUE) {
+            // The marker comes last in the ring: the copies must be complete.
+            const auto *copied = reinterpret_cast<const uint32_t *>(buffer + r.target + LB_FIRST_COPY_DST);
+            out->status = LBGucMmioOK;
+            for (uint32_t i = 0; i < LB_FIRST_COPY_DWORDS; ++i) {
+                out->copied[i] = __atomic_load_n(copied + i, __ATOMIC_ACQUIRE);
+                if (out->copied[i] != (LB_FIRST_COPY_PATTERN | i)) out->status = LBGucMmioUnexpectedData;
+            }
+            return;
+        }
         if (out->submitElapsedUs >= LB_FIRST_SUBMIT_TIMEOUT_US) { out->status = LBGucMmioTimeout; return; }
         if (!sleepThunk(this, 10)) { out->status = LBGucMmioIO; return; }
     }

@@ -122,7 +122,7 @@ def filtered_registry(nodes):
                    'LBMOCSStatus', 'LBMOCSProgrammedAndVerified', 'LBEngineMIMode', 'LBFirstContextDescriptor', 'LBFirstSchedulerStatus',
                    'LBFirstRegisterExchange', 'LBFirstEnableExchange', 'LBFirstEnableEvent',
                    'LBFirstSubmitExchange', 'LBFirstTargetValue', 'LBFirstSubmitElapsedUs',
-                   'LBGPUCommandExecuted',
+                   'LBGPUCommandExecuted', 'LBFirstCopiedWords',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and
