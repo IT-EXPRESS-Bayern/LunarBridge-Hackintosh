@@ -140,6 +140,31 @@ Schreibbarriere und Graphics-/Media-GT-TLB-Behandlung. Das erzeugte Datenformat
 führt diese Hardwareoperationen nicht aus.
 [GGTT-Barrier-/TLB-Pfad](https://github.com/torvalds/linux/blob/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_ggtt.c#L434-L461).
 
+## Ausführer `lb_ggtt_execute`
+
+`lb_ggtt_execute` schreibt einen Plan über `LBGsmIO` (64-Bit-Lesen/-Schreiben,
+wie `writeq` in `xe_ggtt_set_pte`) und `LBRegisterIO`, nur mit gehaltenem
+Forcewake-Lease des Haupt-GT (`LBGgttNotAwake`). Ablauf:
+
+1. Plan prüfen: zusammenhängende 8-Byte-Einträge im GSM ab `BAR + 8 MiB`,
+   GGTT-Adresse = `firstPteIndex * 4 KiB` oberhalb der 8-MiB-Reserve, jede PTE
+   genau Present + PAT1 (WB/PAT2) ohne DM-Bit.
+2. Ownership: jede Zielzeile wird vorher gelesen; ist eine schon present, wird
+   **nichts** geschrieben (`LBGgttOccupied`, alte PTE in `occupiedPte`).
+3. PTEs schreiben; nach jedem 63. Schreibzugriff der Dummy-Write auf das
+   Media-GT-`GMD_ID` (`0x380d8c`) nach Wa_22019338487 — laut
+   `xe_wa_oob.rules` gilt der WA auf Lunar Lake für Media 20.00, nicht für
+   Grafik 20.04, daher Media-GT und Intervall 63.
+4. Alle PTEs zurücklesen (`LBGgttPteMismatch`).
+5. `VF_CAP_REG`-Lesezugriff (`0x1901f8`) als LNL-Barriere aus
+   `xe_ggtt_invalidate`, dann für Grafik 20+ ohne laufende GuC-Submission
+   `PVC_GUC_TLB_INV_DESC1 = INVALIDATE`, `PVC_GUC_TLB_INV_DESC0 = VALID`
+   (`xe_gt_tlb_invalidation_ggtt`).
+
+Offen: die Media-GT-TLB (eigene Wake-Domäne), die Verdrahtung im Kext mit
+einem Geräte-Mapper-Puffer und einer globalen GGTT-Arena, und der Nachweis auf
+dem Zielgerät.
+
 ## Nachweis und Wiederholung
 
 31 Hosttests bestanden mit 132 Aufrufen des tatsächlichen C++-Planers, ohne

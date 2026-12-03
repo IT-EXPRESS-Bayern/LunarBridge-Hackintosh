@@ -319,6 +319,21 @@
       "path": "linux-v6.17/drivers/gpu/drm/xe/xe_gt_mcr.c",
       "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_gt_mcr.c",
       "sha256": "d624d3a65cbd7728615d4b614471ea7eceb00d2332782bbe2d2792e899a84591"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_gt_tlb_invalidation.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_gt_tlb_invalidation.c",
+      "sha256": "cedee1d7493000d44a8a1a0ef7e1a5f6364cae5f1791fa0ed33d52b4ffd272d7"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_wa_oob.rules",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_wa_oob.rules",
+      "sha256": "3307a1d73719e0acef9f032c327bc271adb376283dc1ad6371ea5f107efd34b3"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/regs/xe_regs.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/regs/xe_regs.h",
+      "sha256": "88781d5b11ee452a317fcf7a85b187aab877d8a4ac698020b3914123ddf374b5"
     }
   ]
 }
