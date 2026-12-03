@@ -37,6 +37,29 @@ Der Laptop hat nur diese eine GPU. Sobald sie an `vfio-pci` hängt, zeigt der
 Linux-Host kein Bild mehr. Er wird dann per SSH von einem zweiten Rechner
 bedient, den macOS-Bildschirm zeigt ein VNC-Client über einen SSH-Tunnel.
 
+## 0. Laptop mit Windows
+
+Unter Windows selbst geht der Test nicht: Weder WSL2 noch Hyper-V geben die
+integrierte GPU an eine VM ab. Windows bleibt aber unangetastet, wenn Linux
+auf einer **externen USB-C-SSD** (ab 256 GB) läuft:
+
+1. **BitLocker-Wiederherstellungsschlüssel bereitlegen** (Microsoft-Konto,
+   „Geräteverschlüsselung“). Änderungen an BIOS-Einstellungen oder an der
+   Bootreihenfolge können beim nächsten Windows-Start danach fragen.
+2. Fedora 42 Workstation auf einen USB-Stick schreiben (Fedora Media Writer).
+3. Externe SSD anschließen, vom Stick booten (Samsung: beim Start F10 für das
+   Bootmenü, F2 für das BIOS), „Install to Hard Drive“ wählen und als Ziel
+   **nur die externe SSD** markieren. Die interne Windows-SSD nicht anwählen.
+4. Künftig über das Bootmenü von der externen SSD starten; ohne sie startet
+   wie bisher Windows.
+
+Secure Boot darf an bleiben, Fedora ist signiert. VT-d ist auf Geräten mit
+Windows 11 meist schon an. Ein zweiter Rechner im selben Netz für SSH und VNC
+ist nötig, weil der Laptop während des Tests kein eigenes Bild zeigt.
+
+Auf derselben SSD hat auch ein natives macOS Platz, wie es die README als
+Endziel beschreibt. Die VM ist der sicherere erste Schritt.
+
 ## 1. Host vorbereiten
 
 BIOS: **VT-d** (Intel Virtualization Technology for Directed I/O) und
