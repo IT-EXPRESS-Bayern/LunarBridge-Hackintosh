@@ -71,9 +71,9 @@ def main():
     inspection = inspect_macho(binary.read_bytes(), require_kext=True)
     if inspection['identifier'] != 'de.nordapps.LunarBridge' or inspection['version'] != '0.2.0d1':
         raise ValueError('Linked kmod metadata mismatch')
-    # User-space runtime and lbrun: plain clang against the IOKit framework.
-    cc = subprocess.check_output(['xcrun', '--find', 'clang'], text=True).strip()
-    command = [cc, '-arch', 'x86_64', '-mmacosx-version-min=12.0', '-std=c11', '-O2', '-Wall', '-Wextra',
+    # User-space runtime and lbrun: clang with the macOS SDK and IOKit; xcrun
+    # supplies the SDK root the kernel compiles above deliberately avoid.
+    command = ['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'x86_64', '-mmacosx-version-min=12.0', '-std=c11', '-O2', '-Wall', '-Wextra',
                '-Werror', '-o', str(args.out/'lbrun'), str(root/'userspace/lunarbridge.c'),
                str(root/'userspace/lbrun.c'), '-framework', 'IOKit']
     subprocess.run(command, check=True, timeout=120)
