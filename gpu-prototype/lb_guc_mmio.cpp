@@ -127,19 +127,23 @@ extern "C" uint32_t lb_guc_hwconfig_query(const LBForceWakeState *wake, const LB
     return run->result = LBGucMmioOK;
 }
 
-extern "C" uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegisterIO *io,
-                                      uint8_t *ct, uint32_t ctBytes, const uint32_t *request,
-                                      uint32_t dwords, uint32_t fence, LBGucCtExchange *run,
-                                      uint32_t runBytes, uint32_t *data0) {
+extern "C" uint32_t lb_guc_ct_post(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                   uint8_t *ct, uint32_t ctBytes, const LBCtMessage *message,
+                                   uint32_t awaitAction, uint32_t timeoutUs, LBGucCtExchange *run,
+                                   uint32_t runBytes, LBCtMessage *reply) {
     if (!run || runBytes < sizeof(*run)) return LBGucMmioBadInput;
     *run = {};
     run->abi = LB_GUC_MMIO_ABI;
     run->structBytes = sizeof(*run);
-    run->fence = fence;
+    const uint32_t kind = message ? type_of(message->data[0]) : UINT32_MAX;
     if (!io || !io->write32 || !io->sleepUs || !io->nowUs || !ct || (reinterpret_cast<uintptr_t>(ct) & 3) ||
-        ctBytes < LB_CT_BYTES || !request || !dwords || dwords > LB_CT_MAX_DATA || !data0 ||
-        fence > 0xffff || (request[0] & LB_HXG_ORIGIN) || type_of(request[0]) != LB_HXG_TYPE_REQUEST)
+        ctBytes < LB_CT_BYTES || !message || !message->count || message->count > LB_CT_MAX_DATA ||
+        !reply || message->fence > 0xffff || (message->data[0] & LB_HXG_ORIGIN) ||
+        (kind != LB_HXG_TYPE_REQUEST && kind != LB_HXG_TYPE_FAST_REQUEST) ||
+        (kind == LB_HXG_TYPE_REQUEST && awaitAction) || !timeoutUs || timeoutUs > LB_GUC_CT_REPLY_US)
         return run->result = LBGucMmioBadInput;
+    run->fence = message->fence;
+    *reply = {};
     if (!lb_forcewake_held(wake)) return run->result = LBGucMmioNotAwake;
     auto h2gDesc = reinterpret_cast<LBCtDescriptor *>(ct);
     auto g2hDesc = reinterpret_cast<LBCtDescriptor *>(ct + LB_CT_DESC_BYTES);
@@ -147,18 +151,17 @@ extern "C" uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegi
     auto g2hRing = reinterpret_cast<const uint32_t *>(ct + 2 * LB_CT_DESC_BYTES + LB_CT_H2G_BYTES);
     constexpr uint32_t h2gWords = LB_CT_H2G_BYTES / 4, g2hWords = LB_CT_G2H_BYTES / 4;
     // h2g_write(): a non-zero status is fatal; a message never wraps (Linux
-    // pads to the end first; this single-request path refuses instead).
+    // pads to the end first; this path refuses instead).
     LBCtDescriptor h2g = snapshot(h2gDesc);
     run->h2gHead = h2g.head;
     run->h2gTail = h2g.tail;
     run->descStatus = h2g.status;
     if (h2g.status) return run->result = LBGucMmioDescriptor;
-    if (h2g.tail + dwords + 1 > h2gWords) return run->result = LBGucMmioTransport;
-    LBCtMessage message{};
-    message.fence = fence;
-    message.count = dwords;
-    for (uint32_t i = 0; i < dwords; i++) message.data[i] = request[i];
-    run->ctResult = lb_ct_shadow_write(LBHostToGuC, &h2g, h2gRing, h2gWords, &message);
+    if (h2g.tail + message->count + 1 > h2gWords) return run->result = LBGucMmioTransport;
+    // A full ring would need the GuC to catch up first; do not overwrite.
+    const uint32_t used = (h2g.tail + h2gWords - h2g.head) % h2gWords;
+    if (used + message->count + 1 >= h2gWords) return run->result = LBGucMmioTransport;
+    run->ctResult = lb_ct_shadow_write(LBHostToGuC, &h2g, h2gRing, h2gWords, message);
     if (run->ctResult != LBCtOK) return run->result = LBGucMmioTransport;
     // Ring before descriptor (xe_device_wmb), descriptor before the doorbell.
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -166,6 +169,8 @@ extern "C" uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegi
     run->h2gTail = h2g.tail;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (!io->write32(io->context, LB_GUC_HOST_INTERRUPT, 0)) return run->result = LBGucMmioIO;
+    // A fast request without an awaited event has no reply at all.
+    if (kind == LB_HXG_TYPE_FAST_REQUEST && !awaitAction) return run->result = LBGucMmioOK;
     const uint64_t begin = io->nowUs(io->context);
     for (;;) {
         LBCtDescriptor g2h = snapshot(g2hDesc);
@@ -177,27 +182,55 @@ extern "C" uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegi
         if (status) { run->descStatus = g2h.status; return run->result = LBGucMmioDescriptor; }
         g2h.status = 0;
         if (g2h.head != g2h.tail) {
-            LBCtMessage reply{};
-            run->ctResult = lb_ct_shadow_read(LBGuCToHost, &g2h, g2hRing, g2hWords, &reply);
+            LBCtMessage in{};
+            run->ctResult = lb_ct_shadow_read(LBGuCToHost, &g2h, g2hRing, g2hWords, &in);
             if (run->ctResult != LBCtOK) return run->result = LBGucMmioTransport;
             __atomic_thread_fence(__ATOMIC_SEQ_CST);
             store(&g2hDesc->head, g2h.head);
             run->g2hHead = g2h.head;
             run->messages++;
-            const uint32_t header = reply.data[0], type = type_of(header);
-            // parse_g2h_response(): responses carry the request fence.
-            if (reply.fence == fence && (type == LB_HXG_TYPE_SUCCESS || type == LB_HXG_TYPE_FAILURE ||
-                                         type == LB_HXG_TYPE_RETRY)) {
+            const uint32_t header = in.data[0], type = type_of(header);
+            // parse_g2h_response(): responses and fast-request failures carry
+            // the request fence; events carry their action in bits 15:0.
+            if (in.fence == message->fence && (type == LB_HXG_TYPE_SUCCESS || type == LB_HXG_TYPE_FAILURE ||
+                                               type == LB_HXG_TYPE_RETRY)) {
                 run->replyHeader = header;
-                if (type == LB_HXG_TYPE_SUCCESS) { *data0 = header & LB_HXG_AUX_MASK; return run->result = LBGucMmioOK; }
+                *reply = in;
+                if (type == LB_HXG_TYPE_SUCCESS && !awaitAction) return run->result = LBGucMmioOK;
                 if (type == LB_HXG_TYPE_FAILURE) return run->result = LBGucMmioFailure;
                 if (type == LB_HXG_TYPE_RETRY) return run->result = LBGucMmioRetries;
+                return run->result = LBGucMmioProtocol;
+            }
+            if (awaitAction && type == LB_HXG_TYPE_EVENT && (header & 0xffff) == awaitAction) {
+                run->replyHeader = header;
+                *reply = in;
+                return run->result = LBGucMmioOK;
             }
             continue;
         }
-        if (io->nowUs(io->context) - begin >= LB_GUC_CT_REPLY_US) return run->result = LBGucMmioTimeout;
+        if (io->nowUs(io->context) - begin >= timeoutUs) return run->result = LBGucMmioTimeout;
         if (!io->sleepUs(io->context, kPollUs)) return run->result = LBGucMmioIO;
     }
+}
+
+extern "C" uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                      uint8_t *ct, uint32_t ctBytes, const uint32_t *request,
+                                      uint32_t dwords, uint32_t fence, LBGucCtExchange *run,
+                                      uint32_t runBytes, uint32_t *data0) {
+    if (!request || !dwords || dwords > LB_CT_MAX_DATA || !data0 ||
+        type_of(request[0]) != LB_HXG_TYPE_REQUEST) {
+        if (run && runBytes >= sizeof(*run)) { *run = {}; run->abi = LB_GUC_MMIO_ABI;
+            run->structBytes = sizeof(*run); run->fence = fence; run->result = LBGucMmioBadInput; }
+        return LBGucMmioBadInput;
+    }
+    LBCtMessage message{}, reply{};
+    message.fence = fence;
+    message.count = dwords;
+    for (uint32_t i = 0; i < dwords; i++) message.data[i] = request[i];
+    const uint32_t status = lb_guc_ct_post(wake, io, ct, ctBytes, &message, 0, LB_GUC_CT_REPLY_US,
+                                           run, runBytes, &reply);
+    if (status == LBGucMmioOK) *data0 = reply.data[0] & LB_HXG_AUX_MASK;
+    return status;
 }
 
 extern "C" uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegisterIO *io,
@@ -236,4 +269,17 @@ extern "C" uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegis
     run->scratch15 &= LB_GUC_RECV_MSG_EXCEPTION | LB_GUC_RECV_MSG_CRASH_DUMP_POSTED;
     run->step = 0;
     return run->result = LBGucMmioOK;
+}
+
+extern "C" uint32_t lb_guc_reset(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                 uint32_t *gdrst, uint32_t *gucStatus) {
+    if (!io || !io->read32 || !io->write32 || !io->sleepUs || !io->nowUs || !gdrst || !gucStatus)
+        return LBGucMmioBadInput;
+    *gdrst = *gucStatus = 0;
+    if (!lb_forcewake_held(wake)) return LBGucMmioNotAwake;
+    if (!io->write32(io->context, LB_GT_GDRST, LB_GT_GRDOM_GUC)) return LBGucMmioIO;
+    const uint32_t status = wait(io, LB_GT_GDRST, LB_GT_GRDOM_GUC, 0, LB_GUC_RESET_US, gdrst);
+    if (status != LBGucMmioOK) return status;
+    if (!io->read32(io->context, 0xc000 /* GUC_STATUS */, gucStatus)) return LBGucMmioIO;
+    return (*gucStatus & LB_GUC_STATUS_MIA_IN_RESET) ? LBGucMmioOK : LBGucMmioNotInReset;
 }

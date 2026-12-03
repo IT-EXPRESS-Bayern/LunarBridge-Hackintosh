@@ -14,6 +14,8 @@
 #include "../gpu-prototype/lb_guc_ads.h"
 #include "../gpu-prototype/lb_guc_mmio.h"
 #include "../gpu-prototype/lb_gt_topology.h"
+#include "../gpu-prototype/lb_lrc.h"
+#include "../gpu-prototype/lb_guc_scheduler.h"
 #include "../gpu-prototype/lb_diagnostics.h"
 
 // A sleepable service lock serializes all calls. This adapter owns the BAR
@@ -26,10 +28,27 @@ enum LBBringupStage : uint32_t {
     LBBringupNone = 0, LBBringupOpen = 1, LBBringupPreflight = 2, LBBringupIdentity = 3,
     LBBringupWake = 4, LBBringupPat = 5, LBBringupGgtt = 6, LBBringupLoadPlan = 7,
     LBBringupLoad = 8, LBBringupRelease = 9, LBBringupDone = 10, LBBringupCt = 11,
-    LBBringupHwconfig = 12, LBBringupCtRoundtrip = 13
+    LBBringupHwconfig = 12, LBBringupCtRoundtrip = 13, LBBringupReset = 14,
+    LBBringupFullAds = 15, LBBringupReload = 16, LBBringupReloadCt = 17,
+    LBBringupReloadRoundtrip = 18, LBBringupEngine = 19, LBBringupContext = 20,
+    LBBringupRegister = 21, LBBringupEnable = 22, LBBringupSubmit = 23,
+    LBBringupComplete = 24, LBBringupMocs = 25
 };
 // Page-aligned regions of the one bring-up buffer behind the firmware image.
-struct LBGucBuffers { uint32_t ads, log, hwconfig, ct, end; };
+// lrc: one render LRC (ring, PPHWSP, image, WA page); hwsp: the RCS0 engine
+// status page; pdp: a zeroed PPGTT root (no PPGTT mapping is used); target:
+// the page the first command writes. pdpDma is the root's DMA address.
+struct LBGucBuffers {
+    uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, end, reserved;
+    uint64_t pdpDma;
+};
+constexpr uint32_t LB_FIRST_SUBMIT_VALUE = 0x4c420001;  // 'LB', 1
+// The ring first copies LB_FIRST_COPY_DWORDS pattern dwords inside the target
+// page (GPU reads and writes), then stores the marker at its start.
+constexpr uint32_t LB_FIRST_COPY_DWORDS = 4, LB_FIRST_COPY_SRC = 0x100, LB_FIRST_COPY_DST = 0x200;
+constexpr uint32_t LB_FIRST_COPY_PATTERN = 0x5a3c0000;
+constexpr uint32_t LB_FIRST_SUBMIT_TIMEOUT_US = 100000;
+constexpr uint32_t LB_FIRST_CONTEXT_ID = 1;
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
     uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
@@ -38,6 +57,21 @@ struct LBGucBringup {
     uint32_t hwconfigGgtt, hwconfigBytes, ctHwconfigBytes, reserved;
     LBGucMmioRun hwconfig, ct;
     LBGucCtExchange exchange;
+    // xe_guc_reset() and xe_guc_upload() with the engine-aware ADS, then CT again.
+    uint32_t gdrst, resetGucStatus, ccsMask, reloadHwconfigBytes;
+    LBGucAdsFullLayout fullAds;
+    LBGucLoadRun reload;
+    LBGucMmioRun reloadCt;
+    LBGucCtExchange reloadExchange;
+    // First submission: RCS0 enable, one LRC, register, enable, schedule and
+    // a polled MI_STORE_DATA_IMM result.
+    LBPatRun mocs;
+    uint32_t engineMiMode, lrcGgtt, targetGgtt, targetValue;
+    uint32_t schedulerStatus, submitElapsedUs, skeletonDwords, ringTail;
+    uint32_t copied[LB_FIRST_COPY_DWORDS];
+    uint64_t descriptor;
+    LBGuCSchedulerObservation enableEvent;
+    LBGucCtExchange registerExchange, enableExchange, submitExchange;
 };
 
 class LBForceWakeAdapter {
@@ -51,6 +85,9 @@ class LBForceWakeAdapter {
     LBForceWakeInfo _info{};
     bool _opened = false;
     bool _patWindow = false, _gucWindow = false, _topoWindow = false;
+    bool _engineWindow = false, _mocsWindow = false;
+    LBEngineWrite _engineWrites[LB_ENGINE_ENABLE_WRITES]{};
+    void submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase, LBGucBringup *out);
     LBGtTopology _topology{};
     uint32_t _topologyStatus = 1;
     void readTopology();
@@ -81,7 +118,10 @@ public:
     // One session after sample(): wake, PAT, GGTT bind of the mapped buffer
     // (firmware image, then the zeroed ADS, log, hwconfig and CT regions),
     // minimal ADS, GuC load, hwconfig query, CT registration, one polled CT
-    // round trip, release.
+    // round trip; then GuC reset, engine-aware ADS from the fused CCS mask,
+    // reload, CT registration and round trip again; RCS0 enable before the
+    // reload; then one render context: register, enable, schedule one
+    // MI_STORE_DATA_IMM and poll its result; release.
     // Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
                     uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,

@@ -108,16 +108,83 @@ Firmwarebereich (Größe aus dem CSS-Header). Die gepackten Strukturoffsets aus
 Upstream-Strukturen geprüft (`__guc_ads_blob` ohne Endteil = 21820 Bytes). Ein
 erfolgreicher RSA-Check und uCode-Start ist an `LBGuCBootrom`/`LBGuCUkernel`
 ablesbar, auch wenn der uKernel danach mangels ADS mit einem Fehlercode stehen
-bleibt. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
+bleibt.
+
+Die vollständige ADS für den zweiten Ladevorgang (`xe_guc_ads_populate`) ist
+als reine Werteberechnung vorbereitet (`lb_guc_ads_full_layout`,
+`lb_guc_ads_populate_full`): Engine-Masken pro GuC-Klasse (Primär-GT nach
+`XE2_GFX_FEATURES`: RCS0, BCS0, BCS8 und CCS0-3 nach FUSE4; Video und GSC
+gehören zum Media-GT), Mapping-Tabelle logisch zu physisch, Golden-Context-
+Bereich direkt nach dem Blob mit Kontextgrößen für Grafikversion 20 (Render
+16 KiB, Compute 12 KiB, sonst 8 KiB) und `eng_state_size` = Größe minus
+4480 Bytes. Register-Save/Restore-Listen, Capture-Listen, WA-KLVs und
+USM-Queues bleiben leer; das weicht von Linux ab. Nach dem ersten CT-Roundtrip
+folgt wie in `xe_uc_load_hw()` der zweite Ladevorgang: GuC-Reset über `GDRST`
+(`0x941c`, nur der Wert `GRDOM_GUC`, 5 ms, danach muss `GUC_STATUS` den
+MIA-Kern im Reset melden), diese ADS mit der CCS-Maske aus FUSE4 (die Topologie
+wird jetzt auch im Bring-up unter dem Wake gelesen), dasselbe Image mit
+gesperrtem WOPCM erneut laden, CT mit frischen Deskriptoren registrieren und ein
+zweiter Roundtrip (Fence 2). Zwischen Reset und Neuladen wird RCS0 wie in
+`hw_engine_init()` vorbereitet: `RING_CMD_CCTL` (MOCS-Index 3), `CSFE_CHICKEN1`
+(Priority Mem Read), `HWSTAM`, `HWS_PGA` (eigene Statusseite), `RING_MODE`
+ohne Legacy-Modus und `RING_MI_MODE` ohne `STOP_RING`; nur genau diese
+Schreibwerte sind erlaubt.
+
+Danach folgt die erste Ausführung: ein Render-Kontext ohne Default-LRC wie
+`empty_lrc_data()` (Register-Skelett aus `xe2_rcs_offsets`, Ring 16 KiB,
+leere PPGTT-Wurzel, ASID 1), dessen Ring Arbitration-Enable, vier
+`MI_COPY_MEM_MEM` (Muster `0x5a3c000i` von Offset `0x100` nach `0x200` der
+Zielseite, also GPU-Lesen und -Schreiben über die GGTT) und zuletzt ein
+`MI_STORE_DATA_IMM` als Markierung enthält. Erst wenn die Markierung da ist,
+werden die kopierten Wörter verglichen (`LBFirstCopiedWords`). Die GuC
+bekommt `REGISTER_CONTEXT` (Kontext-ID 1, Klasse Render, Maske 1),
+`SCHED_CONTEXT_MODE_SET` mit Warten auf `SCHED_CONTEXT_MODE_DONE` und
+`SCHED_CONTEXT` als Fast Requests. Die CPU fragt die Zielseite bis 100 ms ab.
+10 heißt nun: der Wert `0x4c420001` steht im Speicher (`LBGPUCommandExecuted`).
+Das ist der erste Nachweis ausgeführter GPU-Arbeit, sobald es auf dem Ziel
+erscheint.
+
+Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
+Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
+(Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/
+16021639441 CSB-Reports in `CSFE_CHICKEN1` aus). Für den zweiten Ladevorgang
+setzt der Kext wie `guc_init_params_post_hwconfig()` FEATURE = Lite Restore und
+WA = DUAL_QUEUE, sobald Compute-Engines gefust sind; SLPC bleibt aus, weil keine
+GuC-Leistungssteuerung gestartet wird. Die EU-/LSC-Workarounds (`ROW_CHICKEN*`,
+`LSC_CHICKEN_BIT_0*`, `TDL_TSL_CHICKEN`, `HALF_SLICE_CHICKEN7`) betreffen
+Shader-Ausführung, liegen auf DSS-gesteuerten MCR-Registern und folgen mit dem
+Compute-Schritt; ebenso die LRC-Workarounds und Default-LRCs.
+
+Vor der GGTT-Bindung und dem ersten GuC-Ladevorgang wird wie in `xe_mocs_init()`
+die globale MOCS-Tabelle geschrieben (Stufe 25): 16 Register ab `0x4000` per
+Multicast unter demselben Steering-Semaphor wie PAT, Werte aus `xe2_mocs_table`
+(0 `0x00c`, 1 `0x10c`, 2 `0x130`, 3 `0x13c`, 4 und alle übrigen `0x100`), danach
+gesteuert zurückgelesen und verglichen (`LBMOCSProgrammedAndVerified`).
+
+Die Wartefunktion des Kext akzeptierte bisher nur 1-ms-Schlafschritte, die
+GuC-MMIO- und CT-Abfragen warten aber in 10-µs-Schritten: jeder solche Poll wäre
+auf der Hardware als IO-Fehler geendet, sobald die Antwort nicht sofort da war.
+Kurze Schritte laufen jetzt als begrenzte Warteschleife. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
 Bindung nie mehr freigegeben (`LBGuCResourcesQuarantined`).
 
 Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
 3 Identität, 4 Wake, 5 PAT, 6 GGTT, 7 Ladeplan, 8 Laden, 9 Freigabe,
-10 fertig mit CT-Roundtrip, 11 CT-Registrierung,
-12 hwconfig, 13 CT-Roundtrip), `LBGuCBringupStatus`, `LBGuCLoaded`,
+10 fertig mit beiden Ladevorgängen, 11 CT-Registrierung,
+12 hwconfig, 13 CT-Roundtrip, 14 GuC-Reset, 15 volle ADS, 16 Neuladen,
+17 CT-Registrierung nach dem Neuladen, 18 zweiter CT-Roundtrip, 19 RCS0
+vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
+22 Scheduling einschalten, 23 Einreichen, 24 Ergebnis abfragen, 25 MOCS
+(zwischen 5 und 6)), `LBGuCBringupStatus`, `LBGuCLoaded`,
 `LBGuCState`, `LBGuCBootrom`, `LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
 `LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`, `LBGuCADSAddress`,
 `LBGuCDoorbellsPopulated`, `LBGuCLogAddress`, `LBGuCLogState`,
+`LBGuCResetGDRST`, `LBGuCResetStatus`, `LBGuCCCSMask`, `LBGuCFullADS`,
+`LBGuCReloadState`, `LBGuCReloadFailedStep`, `LBGuCReloadCTStep`,
+`LBGuCReloadCTReply`, `LBGuCReloadExchange`, `LBGuCReloaded`,
+`LBMOCSStatus`, `LBMOCSProgrammedAndVerified`, `LBEngineMIMode`, `LBFirstContextDescriptor`, `LBFirstSchedulerStatus`,
+`LBFirstRegisterExchange`, `LBFirstEnableExchange`, `LBFirstEnableEvent`,
+`LBFirstSubmitExchange`, `LBFirstTargetValue`, `LBFirstSubmitElapsedUs`,
+`LBFirstCopiedWords`, `LBGPUCommandExecuted`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`

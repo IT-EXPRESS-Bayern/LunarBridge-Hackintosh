@@ -349,3 +349,13 @@ extern "C" uint32_t lb_guc_load_params_minimal(uint32_t deviceId, uint32_t revis
     params[LB_GUC_CTL_DEVID] = (deviceId << 16) | revisionId;
     return LBGucLoadOK;
 }
+
+extern "C" uint32_t lb_guc_load_params_full(uint32_t deviceId, uint32_t revisionId, uint32_t ccsMask,
+                                           uint32_t *params, uint32_t count) {
+    if (ccsMask > 0xF) return LBGucLoadBadInput;
+    const uint32_t status = lb_guc_load_params_minimal(deviceId, revisionId, params, count);
+    if (status != LBGucLoadOK) return status;
+    params[LB_GUC_CTL_FEATURE] = LB_GUC_CTL_ENABLE_LITE_RESTORE;
+    params[LB_GUC_CTL_WA] = ccsMask ? LB_GUC_WA_DUAL_QUEUE : 0;
+    return LBGucLoadOK;
+}

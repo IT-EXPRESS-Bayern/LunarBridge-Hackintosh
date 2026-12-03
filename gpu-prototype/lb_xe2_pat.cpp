@@ -249,3 +249,51 @@ extern "C" uint32_t lb_xe2_pat_execute(const LBPatPlan *plan, const LBForceWakeS
     *out = run;
     return result;
 }
+
+namespace {
+constexpr uint32_t kMocs[5] = {0x00c, 0x10c, 0x130, 0x13c, 0x100};
+}
+
+extern "C" uint32_t lb_xe2_mocs_value(uint32_t index, uint32_t *out) {
+    if (!out || index >= LB_MOCS_ENTRIES) return LBPatInput;
+    // get_entry_control(): unused rows take unused_entries_index 4.
+    *out = kMocs[index < 5 ? index : 4];
+    return LBPatOK;
+}
+
+extern "C" uint32_t lb_xe2_mocs_execute(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                        LBPatRun *out, uint32_t runBytes) {
+    if (!out || runBytes != sizeof(LBPatRun) || !valid_span(out, sizeof(*out)) || !io ||
+        !io->context || !io->read32 || !io->write32 || !io->nowUs) return LBPatInput;
+    if (reinterpret_cast<uintptr_t>(out) & 3) return LBPatAlignment;
+    if (!lb_forcewake_held(wake)) return LBPatNotAwake;
+    LBPatRun run{};
+    run.abi = LB_PAT_ABI;
+    run.structBytes = sizeof(LBPatRun);
+    run.failedWrite = run.firstMismatch = UINT32_MAX;
+    PatExec exec{io, &run};
+    uint32_t result = LBPatOK;
+    for (uint32_t i = 0; i < LB_MOCS_ENTRIES && result == LBPatOK; ++i) {
+        result = exec.lock();
+        if (result != LBPatOK) { run.failedWrite = i; break; }
+        if (!exec.write(LB_MOCS_GLOBAL0 + 4 * i, kMocs[i < 5 ? i : 4])) result = LBPatIO;
+        const uint32_t released = exec.unlock();
+        if (result == LBPatOK) result = released;
+        if (result != LBPatOK) run.failedWrite = i;
+    }
+    for (uint32_t i = 0; i < LB_MOCS_ENTRIES && result == LBPatOK; ++i) {
+        result = exec.lock();
+        if (result != LBPatOK) break;
+        if (!exec.write(LB_PAT_MCR_SELECTOR, LB_PAT_MCR_MULTICAST) ||
+            !exec.read(LB_MOCS_GLOBAL0 + 4 * i, &run.readback[i])) result = LBPatIO;
+        const uint32_t released = exec.unlock();
+        if (result == LBPatOK) result = released;
+        if (result == LBPatOK && run.readback[i] != kMocs[i < 5 ? i : 4]) {
+            run.firstMismatch = i;
+            result = LBPatReadback;
+        }
+    }
+    run.result = result;
+    *out = run;
+    return result;
+}

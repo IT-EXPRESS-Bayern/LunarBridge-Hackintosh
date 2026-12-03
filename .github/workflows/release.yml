@@ -76,7 +76,7 @@ jobs:
 
           - `diagnostic`: identity and status only, no MMIO.
           - `forcewake-probe`: adds the main-GT forcewake handshake.
-          - `guc-bringup`: adds PAT, GGTT bind, GuC load, hwconfig query, CT registration and one CT round trip.
+          - `guc-bringup`: adds PAT, GGTT bind, GuC load, hwconfig query, CT round trip, GuC reset and reload with the engine-aware ADS, and one GuC-scheduled MI_STORE_DATA_IMM (`LBGPUCommandExecuted`).
             Needs `xe/lnl_guc_70.bin` from linux-firmware (not included), uploaded with
             `sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin`.
 

@@ -17,6 +17,8 @@ constexpr uint32_t LB_GUC_MAX_INSTANCES_PER_CLASS = 32;
 // wa_klv_addr_lo/hi, wa_klv_size, reserved[11].
 constexpr uint32_t LB_GUC_ADS_SCHEDULER_POLICIES = 4100;
 constexpr uint32_t LB_GUC_ADS_GT_SYSTEM_INFO = 4104;
+constexpr uint32_t LB_GUC_ADS_GOLDEN_LRCA = 4116;
+constexpr uint32_t LB_GUC_ADS_ENG_STATE_SIZE = 4180;
 constexpr uint32_t LB_GUC_ADS_PRIVATE_DATA = 4244;
 constexpr uint32_t LB_GUC_ADS_BYTES = 4572;
 // struct guc_policies: submission_queue_depth[16], dpc_promote_time,
@@ -31,6 +33,7 @@ constexpr uint32_t LB_GUC_POLICY_MAX_NUM_WI_VALUE = 15;
 // struct guc_gt_system_info: u8 mapping_table[16][32], engine_enabled_masks[16],
 // generic_gt_sysinfo[16]; DOORBELL_COUNT_PER_SQIDI is generic index 2.
 constexpr uint32_t LB_GUC_SYSINFO_BYTES = 640;
+constexpr uint32_t LB_GUC_SYSINFO_ENGINE_MASKS = 512;
 constexpr uint32_t LB_GUC_SYSINFO_GENERIC = 576;
 constexpr uint32_t LB_GUC_SYSINFO_DOORBELL_COUNT_PER_SQIDI = 2;
 // struct guc_engine_usage (16 x 32 records of 32 bytes) and
@@ -70,6 +73,21 @@ constexpr uint32_t LB_GUC_LOG_VALID = 1u << 0, LB_GUC_LOG_NOTIFY_ON_HALF_FULL = 
 constexpr uint32_t LB_GUC_LOG_CRASH_SHIFT = 4, LB_GUC_LOG_DEBUG_SHIFT = 6;
 constexpr uint32_t LB_GUC_LOG_CAPTURE_SHIFT = 10, LB_GUC_LOG_BUF_ADDR_SHIFT = 12;
 
+// GuC engine classes (xe_guc_fwif.h) and the per-class engine context size
+// for graphics version 20 without indirect ring state (xe_gt_lrc_size):
+// PPHWSP plus 3, 2 or 1 pages. eng_state_size subtracts xe_lrc_skip_size,
+// PPHWSP plus 96 LRC register dwords for GRAPHICS_VERx100 >= 1250.
+enum LBGucClass : uint32_t {
+    LBGucRender = 0, LBGucVideo = 1, LBGucVideoEnhance = 2, LBGucBlitter = 3,
+    LBGucCompute = 4, LBGucGscOther = 5, LBGucClassCount = 6
+};
+constexpr uint32_t LB_GUC_LRC_SKIP_BYTES = 4096 + 96 * 4;
+// XE2_GFX_FEATURES hw_engine_mask on the primary GT: RCS0, BCS0, BCS8 and
+// CCS0-3 pruned by FUSE4 (read_compute_fuses_from_reg). Video and GSC
+// engines belong to the separate media GT and stay zero here.
+constexpr uint32_t LB_GUC_XE2_RENDER_MASK = 0x1, LB_GUC_XE2_BLITTER_MASK = 0x101;
+constexpr uint32_t LB_GUC_XE2_COMPUTE_MAX = 0xF;
+
 enum LBGucAdsResult : uint32_t {
     LBGucAdsOK = 0, LBGucAdsInput = 1, LBGucAdsRange = 2, LBGucAdsAlignment = 3
 };
@@ -83,7 +101,27 @@ struct LBGucAdsLayout {
 };
 static_assert(sizeof(LBGucAdsLayout) == 32, "ADS layout ABI");
 
+// The engine-aware ADS (xe_guc_ads_populate): masks per GuC class, the
+// golden-context area after the blob and the private data after it. The
+// register save/restore list, capture lists, WA KLVs and USM queues stay
+// empty: reg_state_list counts are zero, capture and WA pointers are zero.
+// Golden contexts are zero until default LRCs are recorded and copied in.
+struct LBGucAdsFullLayout {
+    uint32_t abi, structBytes, masks[LBGucClassCount];
+    uint32_t goldenOffset, goldenBytes, privateOffset, privateBytes, totalBytes, engines;
+};
+static_assert(sizeof(LBGucAdsFullLayout) == 56, "full ADS layout ABI");
+
 extern "C" {
+// Context bytes for a GuC class on graphics 20 (0 for an unknown class).
+LNL_API uint32_t lb_guc_lrc_bytes(uint32_t gucClass);
+// Primary-GT masks from the FUSE4 CCS field (bits 3:0 of the shifted value).
+LNL_API uint32_t lb_guc_ads_xe2_masks(uint32_t ccsMask, uint32_t masks[LBGucClassCount]);
+LNL_API uint32_t lb_guc_ads_full_layout(const uint32_t masks[LBGucClassCount],
+                                        uint32_t privateDataBytes, LBGucAdsFullLayout *out);
+LNL_API uint32_t lb_guc_ads_populate_full(const LBGucAdsFullLayout *layout, uint8_t *ads,
+                                         uint64_t bytes, uint32_t adsGgtt,
+                                         uint32_t distDbsPopulated);
 LNL_API uint32_t lb_guc_ads_layout(uint32_t privateDataBytes, LBGucAdsLayout *out);
 // Fills `ads` (layout.totalBytes, CPU-visible) for GGTT address adsGgtt.
 LNL_API uint32_t lb_guc_ads_populate_minimal(const LBGucAdsLayout *layout, uint8_t *ads,
