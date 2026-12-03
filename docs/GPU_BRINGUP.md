@@ -139,8 +139,18 @@ bekommt `REGISTER_CONTEXT` (Kontext-ID 1, Klasse Render, Maske 1),
 `SCHED_CONTEXT` als Fast Requests. Die CPU fragt die Zielseite bis 100 ms ab.
 10 heißt nun: der Wert `0x4c420001` steht im Speicher (`LBGPUCommandExecuted`).
 Das ist der erste Nachweis ausgeführter GPU-Arbeit, sobald es auf dem Ziel
-erscheint. GT-Workarounds und Default-LRC-Aufzeichnung fehlen noch; sie können
-diesen Schritt auf echter Hardware verhindern.
+erscheint.
+
+Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
+Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
+(Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/
+16021639441 CSB-Reports in `CSFE_CHICKEN1` aus). Für den zweiten Ladevorgang
+setzt der Kext wie `guc_init_params_post_hwconfig()` FEATURE = Lite Restore und
+WA = DUAL_QUEUE, sobald Compute-Engines gefust sind; SLPC bleibt aus, weil keine
+GuC-Leistungssteuerung gestartet wird. Die EU-/LSC-Workarounds (`ROW_CHICKEN*`,
+`LSC_CHICKEN_BIT_0*`, `TDL_TSL_CHICKEN`, `HALF_SLICE_CHICKEN7`) betreffen
+Shader-Ausführung, liegen auf DSS-gesteuerten MCR-Registern und folgen mit dem
+Compute-Schritt; ebenso die LRC-Workarounds und Default-LRCs.
 
 Vor der GGTT-Bindung und dem ersten GuC-Ladevorgang wird wie in `xe_mocs_init()`
 die globale MOCS-Tabelle geschrieben (Stufe 25): 16 Register ab `0x4000` per

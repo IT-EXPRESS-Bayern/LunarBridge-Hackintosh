@@ -448,8 +448,8 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             input.structBytes = sizeof(input);
             input.graphicsVerX100 = graphics.version_x100;
             const uint32_t revision = pci->configRead32(kIOPCIConfigRevisionID) & 0xff;
-            if (lb_guc_load_params_minimal(current.device, revision, input.params,
-                                           LB_GUC_CTL_MAX_DWORDS) != LBGucLoadOK ||
+            if (lb_guc_load_params_full(current.device, revision, out->ccsMask, input.params,
+                                        LB_GUC_CTL_MAX_DWORDS) != LBGucLoadOK ||
                 lb_guc_ads_param(out->adsGgtt, &input.params[LB_GUC_CTL_ADS]) != LBGucAdsOK ||
                 lb_guc_log_param(out->logGgtt, &input.params[LB_GUC_CTL_LOG_PARAMS]) != LBGucAdsOK ||
                 !read32(LB_GUC_WOPCM_SIZE, &input.wopcmSizeRegister) ||

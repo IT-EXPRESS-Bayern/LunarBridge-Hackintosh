@@ -110,12 +110,15 @@ constexpr uint32_t LB_MI_STORE_DWORD_DWORDS = 4;
 // Engine MMIO bases (regs/xe_engine_regs.h): RCS0 and CCS0-3.
 constexpr uint32_t LB_RENDER_RING_BASE = 0x02000;
 constexpr uint32_t LB_COMPUTE_RING_BASE[4] = {0x1a000, 0x1c000, 0x1e000, 0x26000};
-// Engine bring-up writes of hw_engine_init() under GuC submission for RCS0:
-// reg_sr defaults (RING_CMD_CCTL with the Xe2 uncached MOCS index 3 for read
-// and write, CSFE_CHICKEN1 priority memory read, both masked) and
+// Engine bring-up writes of hw_engine_init() under GuC submission for RCS0,
+// in register order as xe_reg_sr_apply_mmio() walks them: RING_PSMI_CTL
+// RC_SEMA_IDLE_MSG_DISABLE (Wa_16023105232), RING_CMD_CCTL with the Xe2
+// uncached MOCS index 3, CSFE_CHICKEN1 priority memory read plus the CSB
+// report disables (Wa_18032095049/16021639441), all masked; then
 // xe_hw_engine_enable_ring(): HWSTAM, HWS_PGA, RING_MODE legacy-mode off,
 // RING_MI_MODE STOP_RING clear.
-constexpr uint32_t LB_ENGINE_ENABLE_WRITES = 6;
+constexpr uint32_t LB_ENGINE_ENABLE_WRITES = 7;
+constexpr uint32_t LB_RING_PSMI_CTL = 0x50;
 constexpr uint32_t LB_RING_MI_MODE_REG = 0x9c, LB_RING_HWS_PGA = 0x80, LB_RING_HWSTAM = 0x98;
 constexpr uint32_t LB_RING_MODE = 0x29c, LB_RING_CMD_CCTL = 0xc4, LB_CSFE_CHICKEN1 = 0xd4;
 constexpr uint32_t LB_XE2_MOCS_UC_INDEX = 3;

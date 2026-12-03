@@ -851,6 +851,30 @@
           "role": "SHIM control fields"
         }
       ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_wa.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_wa.c",
+      "bytes": 37651,
+      "sha256": "1991f1b673a2a80c94f98497b10f7728edabff920c3bf63566483c64835d4da9",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "XE_RTP_NAME(\"18032095049, 16021639441\")",
+          "lines": [
+            526
+          ],
+          "role": "CSFE_CHICKEN1 CSB report disables on graphics 20.04"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"16023105232\")",
+          "lines": [
+            654
+          ],
+          "role": "RING_PSMI_CTL RC_SEMA_IDLE_MSG_DISABLE for graphics 20.01-30.01"
+        }
+      ]
     }
   ]
 }

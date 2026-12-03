@@ -176,6 +176,14 @@ LNL_API uint32_t lb_guc_load_status(uint32_t status, LBGucLoadStatus *out);
 constexpr uint32_t LB_GUC_CTL_LOG_PARAMS = 0, LB_GUC_CTL_WA = 1, LB_GUC_CTL_FEATURE = 2;
 constexpr uint32_t LB_GUC_CTL_DEBUG = 3, LB_GUC_CTL_ADS = 4, LB_GUC_CTL_DEVID = 5;
 constexpr uint32_t LB_GUC_LOG_DISABLED = 1u << 6;
+// guc_init_params_post_hwconfig() for the reload: the minimal set plus
+// FEATURE = ENABLE_LITE_RESTORE (SLPC stays off, as with skip_guc_pc, because
+// nothing here starts GuC power management) and WA = DUAL_QUEUE when the GT
+// has compute engines (needs_wa_dual_queue for GRAPHICS_VERx100 >= 1270).
+// No other GuC WA flag matches graphics 20.04 past A0 in xe_wa_oob.rules.
+constexpr uint32_t LB_GUC_CTL_ENABLE_LITE_RESTORE = 1u << 4, LB_GUC_WA_DUAL_QUEUE = 1u << 11;
+LNL_API uint32_t lb_guc_load_params_full(uint32_t deviceId, uint32_t revisionId, uint32_t ccsMask,
+                                        uint32_t *params, uint32_t count);
 LNL_API uint32_t lb_guc_load_params_minimal(uint32_t deviceId, uint32_t revisionId,
                                            uint32_t *params, uint32_t count);
 // The register set a GuC load plan may touch; native adapters filter with it.
