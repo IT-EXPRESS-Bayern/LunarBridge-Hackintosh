@@ -15,6 +15,7 @@
 #include "../gpu-prototype/lb_guc_mmio.h"
 #include "../gpu-prototype/lb_gt_topology.h"
 #include "../gpu-prototype/lb_lrc.h"
+#include "../gpu-prototype/lb_ppgtt.h"
 #include "../gpu-prototype/lb_guc_scheduler.h"
 #include "../gpu-prototype/lb_diagnostics.h"
 
@@ -36,11 +37,15 @@ enum LBBringupStage : uint32_t {
 };
 // Page-aligned regions of the one bring-up buffer behind the firmware image.
 // lrc: one render LRC (ring, PPHWSP, image, WA page); hwsp: the RCS0 engine
-// status page; pdp: a zeroed PPGTT root (no PPGTT mapping is used); target:
-// the page the first command writes. pdpDma is the root's DMA address.
+// status page; pdp: LB_FIRST_PPGTT_TABLES pages for the context's PPGTT tree
+// (page 0 is the level-4 root); target: the page the first commands write,
+// reached through the GGTT and, at LB_FIRST_PPGTT_VA, through the PPGTT.
+// tableDma and targetDma are the DMA addresses of those pages.
+constexpr uint32_t LB_FIRST_PPGTT_TABLES = LB_PPGTT_MIN_TABLES;
+constexpr uint64_t LB_FIRST_PPGTT_VA = 0x100000000ull;
 struct LBGucBuffers {
     uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, end, reserved;
-    uint64_t pdpDma;
+    uint64_t tableDma[LB_FIRST_PPGTT_TABLES], targetDma;
 };
 constexpr uint32_t LB_FIRST_SUBMIT_VALUE = 0x4c420001;  // 'LB', 1
 // The ring first copies LB_FIRST_COPY_DWORDS pattern dwords inside the target
@@ -49,6 +54,9 @@ constexpr uint32_t LB_FIRST_COPY_DWORDS = 4, LB_FIRST_COPY_SRC = 0x100, LB_FIRST
 constexpr uint32_t LB_FIRST_COPY_PATTERN = 0x5a3c0000;
 constexpr uint32_t LB_FIRST_SUBMIT_TIMEOUT_US = 100000;
 constexpr uint32_t LB_FIRST_CONTEXT_ID = 1;
+// After the GGTT marker the ring stores this through the context's PPGTT at
+// LB_FIRST_PPGTT_VA + LB_FIRST_PPGTT_OFFSET: the first GPU page-table walk.
+constexpr uint32_t LB_FIRST_PPGTT_VALUE = 0x4c420002, LB_FIRST_PPGTT_OFFSET = 0x300;
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
     uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
@@ -72,6 +80,10 @@ struct LBGucBringup {
     uint64_t descriptor;
     LBGuCSchedulerObservation enableEvent;
     LBGucCtExchange registerExchange, enableExchange, submitExchange;
+    // PPGTT tree status (LBVmResult/LBPpgttResult), the polled PPGTT store,
+    // its result (LBGucMmioResult), tables used and the root entry.
+    uint32_t ppgttStatus, ppgttValue, ppgttResult, ppgttTables;
+    uint64_t ppgttRootEntry;
 };
 
 class LBForceWakeAdapter {
@@ -87,6 +99,7 @@ class LBForceWakeAdapter {
     bool _patWindow = false, _gucWindow = false, _topoWindow = false;
     bool _engineWindow = false, _mocsWindow = false;
     LBEngineWrite _engineWrites[LB_ENGINE_ENABLE_WRITES]{};
+    LBPpgttTree _ppgtt{};
     void submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase, LBGucBringup *out);
     LBGtTopology _topology{};
     uint32_t _topologyStatus = 1;
@@ -121,7 +134,8 @@ public:
     // round trip; then GuC reset, engine-aware ADS from the fused CCS mask,
     // reload, CT registration and round trip again; RCS0 enable before the
     // reload; then one render context: register, enable, schedule one
-    // MI_STORE_DATA_IMM and poll its result; release.
+    // MI_STORE_DATA_IMM and poll its result, then one store through a PPGTT
+    // tree built for that context; release.
     // Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
                     uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,

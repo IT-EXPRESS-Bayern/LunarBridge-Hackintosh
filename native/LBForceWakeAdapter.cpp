@@ -307,9 +307,12 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
         uint64_t(r.ads) + ads->totalBytes > r.log || r.log + LB_GUC_LOG_BYTES > r.hwconfig ||
         r.hwconfig + LB_GUC_HWCONFIG_BYTES > r.ct || r.ct + LB_CT_BYTES > r.lrc ||
         ((r.lrc | r.hwsp | r.pdp | r.target) & (LB_GPU_PAGE - 1)) || r.hwsp < r.lrc ||
-        r.pdp < r.hwsp + LB_GPU_PAGE || r.target < r.pdp + LB_GPU_PAGE ||
-        r.target + LB_GPU_PAGE > r.end || !r.pdpDma || (r.pdpDma & (LB_GPU_PAGE - 1)) ||
-        r.end > binding->plan.bytes) return;
+        r.pdp < r.hwsp + LB_GPU_PAGE || r.target < r.pdp + LB_FIRST_PPGTT_TABLES * LB_GPU_PAGE ||
+        r.target + LB_GPU_PAGE > r.end || r.end > binding->plan.bytes) return;
+    for (uint32_t i = 0; i <= LB_FIRST_PPGTT_TABLES; ++i) {
+        const uint64_t dma = i < LB_FIRST_PPGTT_TABLES ? r.tableDma[i] : r.targetDma;
+        if (!dma || (dma & (LB_GPU_PAGE - 1)) || dma >= LB_GPU_DMA_LIMIT) return;
+    }
     const void *firmware = buffer;
     // The whole GSM; that also covers GMD media, the GuC block and VF_CAP_REG.
     const uint64_t need = LB_GGTT_GSM_BAR_OFFSET + LB_GGTT_GSM_BYTES;
@@ -501,18 +504,20 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
                                      LBGucBringup *out) {
     auto callbacks = io();
     out->stage = LBBringupContext;
+    out->ppgttStatus = LBVmInput;          // tree not built
+    out->ppgttResult = LBGucMmioFailure;   // PPGTT store not observed
     out->lrcGgtt = static_cast<uint32_t>(ggttBase + r.lrc);
     out->targetGgtt = static_cast<uint32_t>(ggttBase + r.target);
     LBLrcLayout layout{};
     LBLrcImage image{};
     out->status = lb_lrc_layout(LBLrcRenderClass, LB_LRC_DEFAULT_RING_BYTES, 0, &layout, sizeof(layout));
     if (out->status == LBLrcOK && uint64_t(r.lrc) + layout.totalBytes > r.hwsp) out->status = LBLrcRange;
-    uint32_t ring[32] = {};
+    uint32_t ring[40] = {};
     uint32_t dwords = 0;
     if (out->status == LBLrcOK) {
         // Ring: the prologue lb_lrc_build() returns, then the store, then a
         // NOOP pair so the tail stays 8-byte aligned.
-        out->status = lb_lrc_build(&layout, out->lrcGgtt, r.pdpDma, 1, 0, &image, sizeof(image));
+        out->status = lb_lrc_build(&layout, out->lrcGgtt, r.tableDma[0], 1, 0, &image, sizeof(image));
         for (uint32_t i = 0; out->status == LBLrcOK && i < image.prologueDwords; ++i) ring[dwords++] = image.prologue[i];
         for (uint32_t i = 0; out->status == LBLrcOK && i < LB_FIRST_COPY_DWORDS; ++i) {
             out->status = lb_mi_copy_dword_ggtt(out->targetGgtt + LB_FIRST_COPY_DST + 4 * i,
@@ -522,19 +527,45 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
         if (out->status == LBLrcOK)
             out->status = lb_mi_store_dword_ggtt(out->targetGgtt, LB_FIRST_SUBMIT_VALUE, ring + dwords);
         dwords += LB_MI_STORE_DWORD_DWORDS;
+        if (out->status == LBLrcOK)
+            out->status = lb_mi_store_dword_ppgtt(LB_FIRST_PPGTT_VA + LB_FIRST_PPGTT_OFFSET,
+                                                  LB_FIRST_PPGTT_VALUE, ring + dwords);
+        dwords += LB_MI_STORE_DWORD_DWORDS;
         if (dwords & 1) ring[dwords++] = LB_MI_NOOP;
         out->ringTail = dwords * 4;
     }
     if (out->status == LBLrcOK)
-        out->status = lb_lrc_build(&layout, out->lrcGgtt, r.pdpDma, 1, out->ringTail, &image, sizeof(image));
+        out->status = lb_lrc_build(&layout, out->lrcGgtt, r.tableDma[0], 1, out->ringTail, &image, sizeof(image));
     auto *words = reinterpret_cast<uint32_t *>(buffer + r.lrc + layout.imageOffset);
     const uint32_t capacity = static_cast<uint32_t>(layout.imageBytes / 4);
     if (out->status == LBLrcOK) {
         for (uint64_t i = 0; i < layout.totalBytes; ++i) buffer[r.lrc + i] = 0;
-        for (uint32_t i = 0; i < 2 * LB_GPU_PAGE; ++i) buffer[r.pdp + i] = 0;  // root and target
+        for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.target + i] = 0;
         for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.hwsp + i] = 0;
         out->status = lb_lrc_skeleton(LBLrcRenderClass, LB_RENDER_RING_BASE, words, capacity,
                                       &out->skeletonDwords);
+    }
+    if (out->status == LBLrcOK) {
+        // The tree: zeroed tables, one write-back leaf for the target page.
+        auto *tables = reinterpret_cast<uint64_t *>(buffer + r.pdp);
+        const uint64_t tableBytes = uint64_t(LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE;
+        uint64_t leaf = 0;
+        out->ppgttStatus = lb_xe2_page_entry(LBPpgtt4K, r.targetDma, LB_PAT_INDEX_WB, 1, &leaf);
+        if (out->ppgttStatus == LBVmOK)
+            out->ppgttStatus = lb_ppgtt_init(&_ppgtt, sizeof(_ppgtt), r.tableDma, LB_FIRST_PPGTT_TABLES,
+                                             tables, tableBytes);
+        if (out->ppgttStatus == LBVmOK)
+            out->ppgttStatus = lb_ppgtt_bind(&_ppgtt, tables, tableBytes, LB_FIRST_PPGTT_VA, &leaf, 1);
+        uint64_t resolved = 0, dma = 0;
+        if (out->ppgttStatus == LBVmOK)
+            out->ppgttStatus = lb_ppgtt_translate(&_ppgtt, tables, tableBytes,
+                                                  LB_FIRST_PPGTT_VA + LB_FIRST_PPGTT_OFFSET, &resolved, &dma);
+        if (out->ppgttStatus == LBVmOK && (dma != r.targetDma + LB_FIRST_PPGTT_OFFSET ||
+                                           image.pageDirectoryEntry != _ppgtt.rootEntry))
+            out->ppgttStatus = LBVmCorrupt;
+        out->ppgttTables = _ppgtt.tablesUsed;
+        out->ppgttRootEntry = _ppgtt.rootEntry;
+        if (out->ppgttStatus != LBVmOK) out->status = LBLrcRange;
     }
     if (out->status == LBLrcOK) out->status = lb_lrc_apply(&image, words, capacity);
     if (out->status != LBLrcOK) return;
@@ -604,9 +635,19 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
                 out->copied[i] = __atomic_load_n(copied + i, __ATOMIC_ACQUIRE);
                 if (out->copied[i] != (LB_FIRST_COPY_PATTERN | i)) out->status = LBGucMmioUnexpectedData;
             }
-            return;
+            break;
         }
         if (out->submitElapsedUs >= LB_FIRST_SUBMIT_TIMEOUT_US) { out->status = LBGucMmioTimeout; return; }
         if (!sleepThunk(this, 10)) { out->status = LBGucMmioIO; return; }
+    }
+    // The PPGTT store follows the marker; a fault there leaves the GGTT result.
+    const auto *walked = reinterpret_cast<const uint32_t *>(buffer + r.target + LB_FIRST_PPGTT_OFFSET);
+    for (;;) {
+        out->ppgttValue = __atomic_load_n(walked, __ATOMIC_ACQUIRE);
+        if (out->ppgttValue == LB_FIRST_PPGTT_VALUE) { out->ppgttResult = LBGucMmioOK; return; }
+        if (static_cast<uint32_t>(clockThunk(this) - begin) >= LB_FIRST_SUBMIT_TIMEOUT_US) {
+            out->ppgttResult = LBGucMmioTimeout; return;
+        }
+        if (!sleepThunk(this, 10)) { out->ppgttResult = LBGucMmioIO; return; }
     }
 }

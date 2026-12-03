@@ -294,6 +294,16 @@ extern "C" uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
     return LBLrcOK;
 }
 
+extern "C" uint32_t lb_mi_store_dword_ppgtt(uint64_t gpuAddress, uint32_t value,
+                                           uint32_t out[LB_MI_STORE_DWORD_DWORDS]) {
+    if (!out || (gpuAddress & 3) || gpuAddress >= LB_GPU_VA_LIMIT) return LBLrcInput;
+    out[0] = LB_MI_STORE_DATA_IMM | (1 + 3 - 2);
+    out[1] = uint32_t(gpuAddress);
+    out[2] = uint32_t(gpuAddress >> 32);
+    out[3] = value;
+    return LBLrcOK;
+}
+
 extern "C" uint32_t lb_engine_enable_writes(uint32_t mmioBase, uint32_t hwspGgtt,
                                            LBEngineWrite out[LB_ENGINE_ENABLE_WRITES]) {
     if (!out || mmioBase != LB_RENDER_RING_BASE || !hwspGgtt || (hwspGgtt & (LB_GPU_PAGE - 1)) ||

@@ -218,4 +218,8 @@ LNL_API uint32_t lb_mi_copy_dword_ggtt(uint32_t dstGgtt, uint32_t srcGgtt,
                                       uint32_t out[LB_MI_COPY_DWORD_DWORDS]);
 LNL_API uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
                                        uint32_t out[LB_MI_STORE_DWORD_DWORDS]);
+// The same store through the context's PPGTT (MI_SDI_GGTT clear): a 48-bit
+// canonical-low virtual address, dword aligned.
+LNL_API uint32_t lb_mi_store_dword_ppgtt(uint64_t gpuAddress, uint32_t value,
+                                        uint32_t out[LB_MI_STORE_DWORD_DWORDS]);
 }

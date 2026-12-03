@@ -144,6 +144,17 @@ bekommt `REGISTER_CONTEXT` (Kontext-ID 1, Klasse Render, Maske 1),
 Das ist der erste Nachweis ausgeführter GPU-Arbeit, sobald es auf dem Ziel
 erscheint.
 
+Hinter der Markierung steht ein zweites `MI_STORE_DATA_IMM` ohne GGTT-Bit:
+Es schreibt `0x4c420002` an die virtuelle Adresse `0x1_0000_0300` des
+Kontexts. Dafür baut der Treiber in fünf eigenen Seiten einen PPGTT-Baum
+(`xe_pt`, Wurzel Stufe 4, Verzeichnisse mit PAT 2) mit genau einem
+Write-back-Blatt auf die Zielseite, prüft ihn mit `lb_ppgtt_translate` und
+trägt seine Wurzel als PDP0 in den LRC ein. Eine TLB-Invalidierung entfällt,
+weil die Wurzel neu ist. `LBPPGTTWriteObserved` heißt: die GPU hat die vom
+Treiber geschriebenen Seitentabellen durchlaufen. Ein Fehler dort lässt das
+GGTT-Ergebnis (Stufe 10) unberührt; `LBPPGTTResult` ist dann 4 (Timeout) oder
+5 (nicht erreicht), `LBPPGTTStatus` der Baustatus (`LBVmResult`).
+
 Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
 Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
 (Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/
@@ -184,7 +195,8 @@ vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
 `LBMOCSStatus`, `LBMOCSProgrammedAndVerified`, `LBEngineMIMode`, `LBFirstContextDescriptor`, `LBFirstSchedulerStatus`,
 `LBFirstRegisterExchange`, `LBFirstEnableExchange`, `LBFirstEnableEvent`,
 `LBFirstSubmitExchange`, `LBFirstTargetValue`, `LBFirstSubmitElapsedUs`,
-`LBFirstCopiedWords`, `LBGPUCommandExecuted`,
+`LBFirstCopiedWords`, `LBGPUCommandExecuted`, `LBPPGTTStatus`, `LBPPGTTTables`,
+`LBPPGTTRootEntry`, `LBPPGTTValue`, `LBPPGTTResult`, `LBPPGTTWriteObserved`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`

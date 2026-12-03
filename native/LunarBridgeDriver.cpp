@@ -241,9 +241,9 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     if (lb_lrc_layout(LBLrcRenderClass, LB_LRC_DEFAULT_RING_BYTES, 0, &lrc, sizeof(lrc)) != LBLrcOK) {
         _bringup.stage = LBBringupLoadPlan; _bringup.status = kIOReturnBadArgument; return;
     }
-    // Then one render LRC, the RCS0 status page, a PPGTT root and the target.
+    // Then one render LRC, the RCS0 status page, the PPGTT tables and the target.
     const uint64_t lrcOffset = logOffset + LB_GUC_LOG_BYTES + LB_GUC_HWCONFIG_BYTES + LB_CT_BYTES;
-    const uint64_t rounded = lrcOffset + lrc.totalBytes + 3 * LB_GPU_PAGE;
+    const uint64_t rounded = lrcOffset + lrc.totalBytes + (2 + LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE;
     if (!pci || _gucImage || rounded > LB_VM_MAX_BUFFER) { _bringup.status = kIOReturnBadArgument; return; }
     _gucRegions.ads = static_cast<uint32_t>(adsOffset);
     _gucRegions.log = static_cast<uint32_t>(logOffset);
@@ -252,7 +252,7 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _gucRegions.lrc = static_cast<uint32_t>(lrcOffset);
     _gucRegions.hwsp = static_cast<uint32_t>(lrcOffset + lrc.totalBytes);
     _gucRegions.pdp = _gucRegions.hwsp + LB_GPU_PAGE;
-    _gucRegions.target = _gucRegions.pdp + LB_GPU_PAGE;
+    _gucRegions.target = _gucRegions.pdp + LB_FIRST_PPGTT_TABLES * LB_GPU_PAGE;
     _gucRegions.end = static_cast<uint32_t>(rounded);
     _gucImage = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, rounded, LB_GPU_PAGE);
     _gucBinding = static_cast<LBGgttBinding *>(IOMalloc(sizeof(LBGgttBinding)));
@@ -271,14 +271,19 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _bringup.status = lb_ggtt_bind_prepare(_gucBinding, LBGucOwner, _gucDma->segmentData(),
                                            _gucDma->segments(), LBGucImageGgtt, _snapshot.barBytes);
     if (_bringup.status != LBVmOK) { freeGucResources(); return; }
-    // DMA address of the PPGTT root page, from the prepared segment list.
-    _gucRegions.pdpDma = 0;
-    for (uint32_t i = 0, at = 0; i < _gucDma->segments(); at += uint32_t(_gucDma->segmentData()[i].bytes), ++i) {
-        const LBDmaSegment &seg = _gucDma->segmentData()[i];
-        if (_gucRegions.pdp >= at && _gucRegions.pdp + LB_GPU_PAGE <= at + seg.bytes)
-            _gucRegions.pdpDma = seg.address + (_gucRegions.pdp - at);
+    // DMA addresses of the PPGTT tables and the target, from the segment list.
+    for (uint32_t page = 0; page <= LB_FIRST_PPGTT_TABLES; ++page) {
+        const uint64_t offset = page < LB_FIRST_PPGTT_TABLES ? _gucRegions.pdp + page * LB_GPU_PAGE
+                                                             : _gucRegions.target;
+        uint64_t dma = 0, at = 0;
+        for (uint32_t i = 0; i < _gucDma->segments(); at += _gucDma->segmentData()[i].bytes, ++i) {
+            const LBDmaSegment &seg = _gucDma->segmentData()[i];
+            if (offset >= at && offset + LB_GPU_PAGE <= at + seg.bytes) dma = seg.address + (offset - at);
+        }
+        if (!dma) { _bringup.status = kIOReturnDMAError; freeGucResources(); return; }
+        if (page < LB_FIRST_PPGTT_TABLES) _gucRegions.tableDma[page] = dma;
+        else _gucRegions.targetDma = dma;
     }
-    if (!_gucRegions.pdpDma) { _bringup.status = kIOReturnDMAError; freeGucResources(); return; }
     IOLockLock(_hardwareLock);
     if (_forcewake.drained())
         _forcewake.bringUpGuc(pci, this, _gucBinding, image, bytes, &_gucRegions, &ads, _gucPlan, &_bringup);
@@ -374,6 +379,13 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBFirstSubmitElapsedUs", _bringup.submitElapsedUs, 32);
     setProperty("LBFirstCopiedWords", _bringup.copied, sizeof(_bringup.copied));
     setProperty("LBGPUCommandExecuted", st == LBBringupDone && _bringup.targetValue == LB_FIRST_SUBMIT_VALUE);
+    setProperty("LBPPGTTStatus", _bringup.ppgttStatus, 32);
+    setProperty("LBPPGTTTables", _bringup.ppgttTables, 32);
+    setProperty("LBPPGTTRootEntry", _bringup.ppgttRootEntry, 64);
+    setProperty("LBPPGTTValue", _bringup.ppgttValue, 32);
+    setProperty("LBPPGTTResult", _bringup.ppgttResult, 32);
+    setProperty("LBPPGTTWriteObserved", st == LBBringupDone && _bringup.ppgttResult == LBGucMmioOK &&
+                                        _bringup.ppgttValue == LB_FIRST_PPGTT_VALUE);
     setProperty("LBGuCCTExchange", &_bringup.exchange, sizeof(_bringup.exchange));
     setProperty("LBGuCHwconfigStep", _bringup.hwconfig.step, 32);
     setProperty("LBGuCHwconfigReply", _bringup.hwconfig.replyHeader, 32);
