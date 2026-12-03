@@ -39,9 +39,20 @@ No GGTT/PAT/firmware/engine programming or Metal implementation is added.
 lb_xe2_pat.cpp and lb_lrc.cpp are the first modules whose hardware contracts
 are ported, not merely referenced. Their values come from MIT-licensed Intel
 sources at the same pin: xe_pat.c (PAT entry encoding, table, register offsets
-and programming order, Copyright 2023 Intel), xe_lrc.c with
-regs/xe_lrc_layout.h and regs/xe_engine_regs.h (context allocation layout,
-image dword offsets, ring and context-control encodings, descriptor bits,
+and programming order, Copyright 2023 Intel), xe_gt_mcr.c (STEER_SEMAPHORE lock
+and MCR steering for the PAT executor, Copyright 2022 Intel), xe_guc_ads.c
+with xe_guc_fwif.h and abi/guc_capture_abi.h (ADS layout and minimal
+population for lb_guc_ads.cpp, Copyright 2022-2024 Intel), xe_guc_log.c/.h,
+abi/guc_log_abi.h
+with xe_guc.c (log buffer layout and LOG_PARAMS encoding, Copyright 2022
+Intel), xe_guc.c, xe_guc_ct.c, xe_mmio.c with abi/guc_messages_abi.h,
+abi/guc_actions_abi.h, abi/guc_klvs_abi.h and abi/guc_communication_ctb_abi.h
+(MMIO HXG request protocol, CT buffer registration and, with
+xe_guc_hwconfig.c, the hwconfig query for lb_guc_mmio.cpp; xe_gt_topology.c and
+xe_hw_engine.c for the fuse topology in lb_gt_topology.cpp,
+Copyright 2014-2022 Intel), xe_lrc.c with regs/xe_lrc_layout.h and regs/xe_engine_regs.h
+(context allocation layout, image dword offsets, ring and context-control
+encodings, descriptor bits,
 Copyright 2021-2024 Intel), instructions/xe_mi_commands.h and
 instructions/xe_instr_defs.h (the arbitration instruction), regs/xe_gtt_defs.h
 with xe_vm.c (page-directory encoding) and xe_pci.c (the Xe2 feature set).
@@ -57,6 +68,13 @@ lb_ppgtt.cpp ports the Xe2 page-table tree from MIT-licensed xe_pt.c
 count, per-level shifts, zero-filled tables and the directory and leaf
 encodings. It builds the tree in caller-owned CPU memory and reads it back;
 it maps no DMA, flushes no cache and invalidates no TLB.
+
+lb_guc_load.cpp ports the GuC load sequence from MIT-licensed xe_guc.c,
+xe_uc_fw.c/.h, xe_wopcm.c, xe_mocs.c, xe_guc_fwif.h, abi/guc_errors_abi.h
+(Copyright 2014-2022 Intel), regs/xe_guc_regs.h and regs/xe_gt_regs.h: register
+offsets, fields, WOPCM layout, step order, timeouts and status codes. It
+produces an ordered plan and evaluates an executor's observations; it writes
+no register, uploads no firmware and starts no GuC.
 
 LunarLakePCIProbe.cpp uses separately licensed MacKernelSDK IOKit headers.
 The SDK is an external build dependency. Its headers retain their own licenses.

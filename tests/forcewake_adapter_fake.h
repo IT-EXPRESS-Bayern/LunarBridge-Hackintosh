@@ -43,6 +43,8 @@ using IOPCIDevice = LBForceWakeHost::IOPCIDevice;
 
 uint32_t LBAdapterRead32(uintptr_t base, uint32_t offset);
 bool LBAdapterWrite32(uintptr_t base, uint32_t offset, uint32_t value);
+uint64_t LBAdapterRead64(uintptr_t base, uint64_t offset);
+bool LBAdapterWrite64(uintptr_t base, uint64_t offset, uint64_t value);
 void clock_get_uptime(uint64_t *ticks);
 void absolutetime_to_nanoseconds(uint64_t ticks, uint64_t *nanoseconds);
 void IOSleep(uint32_t milliseconds);

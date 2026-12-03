@@ -1,0 +1,87 @@
+name: Release unsigned diagnostic Kexts
+
+# A pushed v* tag builds the three kext profiles from that tag and publishes
+# them as a prerelease. No target hardware test runs here.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Link ${{ matrix.profile }} Kext for the release
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - profile: diagnostic
+            options: ''
+          - profile: forcewake-probe
+            options: '--forcewake-probe --debug-log'
+          - profile: guc-bringup
+            options: '--guc-load --debug-log'
+    steps:
+      - name: Check out project source
+        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          persist-credentials: false
+      - name: Check out external MacKernelSDK
+        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          repository: acidanthera/MacKernelSDK
+          ref: 3f750085caa17ec3a7880f11c11bf4f48cd6a164
+          path: build/dependencies/MacKernelSDK
+          persist-credentials: false
+      - name: Build kernel bundle and installer archive
+        run: python3 tools/build_native.py --sdk build/dependencies/MacKernelSDK --out build/native ${{ matrix.options }}
+      - name: Check kernel binary for Darwin userspace stack probes
+        run: python3 tests/test_kernel_build_contract.py --binary build/native/LunarBridge.kext/Contents/MacOS/LunarBridge
+      - name: Name the release files
+        run: |
+          mkdir -p build/release
+          cp build/native/LunarBridge-Installer.zip "build/release/LunarBridge-${{ matrix.profile }}-${GITHUB_REF_NAME}.zip"
+          cp build/native/native-build-report.json "build/release/LunarBridge-${{ matrix.profile }}-${GITHUB_REF_NAME}-build-report.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-${{ matrix.profile }}
+          retention-days: 3
+          if-no-files-found: error
+          path: build/release/*
+
+  publish:
+    name: Publish prerelease
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+      - name: Create the prerelease with all profiles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release && sha256sum * > SHA256SUMS
+          cat > notes.md <<'EOF'
+          Unsigned diagnostic builds of the LunarBridge kext for the Intel Arc 130V (Lunar Lake, 0x64a0).
+          **Not tested on target hardware.** No display output, no Metal, no GPU acceleration.
+
+          - `diagnostic`: identity and status only, no MMIO.
+          - `forcewake-probe`: adds the main-GT forcewake handshake.
+          - `guc-bringup`: adds PAT, GGTT bind, GuC load, hwconfig query, CT registration and one CT round trip.
+            Needs `xe/lnl_guc_70.bin` from linux-firmware (not included), uploaded with
+            `sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin`.
+
+          Each build report records commit, opt-ins and binary hash.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "LunarBridge $GITHUB_REF_NAME (unsigned, untested on target)" --notes-file notes.md \
+            --verify-tag $(ls | grep -v notes.md)

@@ -3,17 +3,25 @@
 """Download pinned upstream test inputs; verify every file before using it."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def download(url, attempts=6):
+def download(url, attempts=8):
     """Fetch one URL; back off on rate limits and transient server errors."""
-    request = urllib.request.Request(url, headers={'User-Agent': 'LunarBridge-source-validation/0.1'})
+    headers = {'User-Agent': 'LunarBridge-source-validation/0.1'}
+    # CI passes its own token: authenticated raw requests get a separate,
+    # higher rate limit than a shared runner address. It goes to GitHub only.
+    token = os.environ.get('GITHUB_TOKEN')
+    if token and urllib.parse.urlsplit(url).hostname == 'raw.githubusercontent.com':
+        headers['Authorization'] = 'Bearer ' + token
+    request = urllib.request.Request(url, headers=headers)
     for attempt in range(attempts):
         try:
             with urllib.request.urlopen(request, timeout=35) as response:
@@ -27,7 +35,7 @@ def download(url, attempts=6):
             if attempt == attempts - 1:
                 raise
             delay = 2 ** (attempt + 1)
-        time.sleep(min(delay, 60))
+        time.sleep(min(delay, 120))
 
 
 manifest = json.loads((ROOT / 'tests/reference-manifest.json').read_text(encoding='utf-8'))

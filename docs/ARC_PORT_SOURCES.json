@@ -10,9 +10,13 @@
   },
   "scope": "Hardware contracts of the Linux Arc 130V driver re-expressed as CPU-side plans for a macOS kernel extension. No Linux source file is vendored, no kernel module is loaded, and no Apple driver binary is read or redistributed.",
   "ported_modules": {
-    "gpu-prototype/lb_xe2_pat.cpp": "Lunar Lake PAT entry table, register offsets, ordered write plan and readback check, re-expressed as CPU data instead of MMIO calls.",
+    "gpu-prototype/lb_xe2_pat.cpp": "Lunar Lake PAT entry table, register offsets, ordered write plan and readback check, re-expressed as CPU data instead of MMIO calls; lb_xe2_pat_execute runs the graphics-GT plan over LBRegisterIO with the xe_gt_mcr.c STEER_SEMAPHORE lock and group 0 / instance 0 steered readback.",
     "gpu-prototype/lb_lrc.cpp": "Xe2 render/compute LRC allocation layout, context-image dword writes, ring control word, PPGTT root entry, first ring instruction and context descriptor, built into caller-owned memory.",
-    "gpu-prototype/lb_ppgtt.cpp": "Xe2 five-level PPGTT tree (va_bits 48, vm_max_level 4) built from a caller-owned pool of DMA-mapped table pages: zeroed tables, write-back directory entries, staged 4 KiB leaves, the root entry the LRC publishes, and a translating walker plus a full structural check as the readback."
+    "gpu-prototype/lb_ppgtt.cpp": "Xe2 five-level PPGTT tree (va_bits 48, vm_max_level 4) built from a caller-owned pool of DMA-mapped table pages: zeroed tables, write-back directory entries, staged 4 KiB leaves, the root entry the LRC publishes, and a translating walker plus a full structural check as the readback.",
+    "gpu-prototype/lb_guc_load.cpp": "GuC firmware load sequence for the primary GT as one ordered step list: WOPCM partition write-and-verify, the 14 boot parameters, SHIM control with the Xe2 MOCS index, doorbell and ARAT setup, RSA through scratch registers or GGTT, the CSS-plus-uCode DMA to WOPCM 0x2000 with its completion poll, and the GUC_STATUS poll; plus the guc_load_done() classifier an evaluator for what a native executor observed, and lb_guc_load_execute, which runs the plan over LBRegisterIO callbacks only under a held forcewake lease with a register filter and bounded polls.",
+    "gpu-prototype/lb_guc_ads.cpp": "Minimal GuC ADS (struct __guc_ads_blob and xe_guc_ads_populate_minimal): packed offsets of guc_ads, guc_policies and guc_gt_system_info, scheduler policies, an all-invalid engine mapping table, doorbells per SQIDI from DIST_DBS_POPULATED, the private-data area sized from the CSS header, and the GUC_CTL_ADS and GUC_CTL_LOG_PARAMS encodings of guc_ctl_ads_flags() and guc_ctl_log_params_flags() over a page of log state headers plus crash, debug and (reduced) capture sections.",
+    "gpu-prototype/lb_guc_mmio.cpp": "GuC MMIO HXG requests as in xe_guc_mmio_send_recv(): request dwords in VF_SW_FLAG(0..3), posting read, GUC_HOST_INTERRUPT doorbell, ORIGIN poll for 50 ms with one lost-reply retry, BUSY wait for the final reply, bounded NO_RESPONSE_RETRY, FAILURE error and hint; plus xe_guc_ct_enable() without IRQ setup: the six SELF_CFG KLVs for both CTB descriptors, buffers and sizes of a 2x2 KiB + 4 KiB + 128 KiB buffer, HOST2GUC_CONTROL_CTB enable, and the SOFT_SCRATCH(15) early-notification read and clear. xe_guc_hwconfig_init() is ported as a GET_HWCONFIG size query followed by the copy into an own 8 KiB GGTT region. lb_guc_ct_request sends one H2G request through the registered ring (h2g_write ordering: ring, descriptor tail, doorbell) and polls the G2H descriptor like g2h_read() for the fenced response, without IRQs.",
+    "gpu-prototype/lb_gt_topology.cpp": "Graphics-20 fuse topology as in xe_gt_topology_init() and read_compute_fuses_from_reg(): one geometry and one compute DSS register, SIMD16 EU enable mask, CCS mask from XEHP_FUSE4[19:16], L3 node and bank pattern from MIRROR_FUSE3; decoding only, the kext reads the five registers under the PAT opt-in wake."
   },
   "not_ported": [
     "Indirect ring state: no graphics descriptor at this pin enables it.",
@@ -21,11 +25,13 @@
     "set_offsets() register lists for context save/restore state.",
     "Memory-based interrupt (MSI-X) context fields.",
     "PXP, run-alone, OA and parallel-submission context features.",
-    "Every actual MMIO write, GGTT binding, firmware load and submission.",
     "Execlist submission (RCU_MODE with RCU_MODE_CCS_ENABLE for compute, the write barrier before the MMIO writes, RING_HWS_PGA) and the software context id it ORs into the descriptor.",
     "Parallel scratch and GuC work-queue area inside the PPHWSP page.",
     "Runtime ring accessors: ring_space, ring_head, ring_is_idle and tail publication.",
-    "Scratch pages, huge (2 MiB / 1 GiB) and compact 64 KiB entries, unbind and page-table reclaim, and the GT TLB invalidation after a bind."
+    "Scratch pages, huge (2 MiB / 1 GiB) and compact 64 KiB entries, unbind and page-table reclaim, and the GT TLB invalidation after a bind.",
+    "Every actual MMIO write, GGTT binding, firmware upload and submission: the GuC load is a plan, not an executor.",
+    "The GuC boot parameter contents (log, ADS, workaround, feature and device-id flags); the plan carries caller-supplied dwords.",
+    "HuC loading, the media-GT GuC, GSC-header firmware and the frequency raise before the load."
   ],
   "verification": {
     "tests": "tests/test_arc_port.py parses these files and compares the parsed values against the compiled module; expectations are not written into the test.",
@@ -601,6 +607,248 @@
             153
           ],
           "role": "two-range register offset helper"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_guc.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_guc.c",
+      "bytes": 43308,
+      "sha256": "c82bc90889e36b9df1072fce3410f1437afc7c50804fca4e7360dddbb16a970e",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "^static void guc_write_params",
+          "lines": [
+            273
+          ],
+          "role": "SOFT_SCRATCH(0) cleared, then the parameter block"
+        },
+        {
+          "pattern": "^static void guc_prepare_xfer",
+          "lines": [
+            921
+          ],
+          "role": "SHIM control, doorbell enable and ARAT interrupt mask"
+        },
+        {
+          "pattern": "^static int guc_xfer_rsa",
+          "lines": [
+            950
+          ],
+          "role": "RSA through scratch registers up to 256 bytes, else by GGTT address"
+        },
+        {
+          "pattern": "^static int guc_load_done",
+          "lines": [
+            980
+          ],
+          "role": "terminal ukernel and boot ROM codes"
+        },
+        {
+          "pattern": "^#define GUC_LOAD_RETRY_LIMIT\\t3",
+          "lines": [
+            1052
+          ],
+          "role": "three-second release timeout"
+        },
+        {
+          "pattern": "xe_uc_fw_upload\\(&guc->fw, 0x2000, UOS_MOVE\\)",
+          "lines": [
+            1190
+          ],
+          "role": "uCode lands at WOPCM 8 KiB"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_uc_fw.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_uc_fw.c",
+      "bytes": 29149,
+      "sha256": "c40f8b4d09eb604ca249f7a6369b2e09fb4df917e34972d95641ec91f126e156",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "^static int uc_fw_xfer",
+          "lines": [
+            847
+          ],
+          "role": "DMA source, destination, size, start, poll and disable"
+        },
+        {
+          "pattern": "xe_mmio_wait32\\(mmio, DMA_CTRL, START_DMA, 0, 100000",
+          "lines": [
+            880
+          ],
+          "role": "100 ms DMA completion poll"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_uc_fw.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_uc_fw.h",
+      "bytes": 4867,
+      "sha256": "2de9410afdc9ba404adb6ccaef8cf514431576a6b7f11d6068b82dd13a88000f",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "^static inline u32 __xe_uc_fw_get_upload_size",
+          "lines": [
+            170
+          ],
+          "role": "upload size is the CSS header plus uCode"
+        },
+        {
+          "pattern": "^static inline u32 xe_uc_fw_rsa_offset",
+          "lines": [
+            23
+          ],
+          "role": "RSA follows the uCode"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_wopcm.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_wopcm.c",
+      "bytes": 8543,
+      "sha256": "0de99eabecaa967c244b13746f425d0ad82dfed9756529f3485cd7b02b695e46",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "^#define WOPCM_SIZE",
+          "lines": [
+            56
+          ],
+          "role": "2 MiB WOPCM on an integrated non-MTL part"
+        },
+        {
+          "pattern": "^#define WOPCM_HW_CTX_RESERVED",
+          "lines": [
+            72
+          ],
+          "role": "hardware context reservation at the top"
+        },
+        {
+          "pattern": "^static bool __check_layout",
+          "lines": [
+            89
+          ],
+          "role": "layout checks without a HuC"
+        },
+        {
+          "pattern": "^static int __wopcm_init_regs",
+          "lines": [
+            140
+          ],
+          "role": "size then offset, each written and verified"
+        },
+        {
+          "pattern": "^int xe_wopcm_init",
+          "lines": [
+            199
+          ],
+          "role": "locked partitions are kept and checked against 8 MiB"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_mocs.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_mocs.c",
+      "bytes": 22029,
+      "sha256": "921d581c62f8b7e25946614fd96ef106824fae38e66e5deb2e466799614c6d70",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "info->uc_index = 3;",
+          "lines": [
+            586,
+            636
+          ],
+          "role": "MOCS index the GuC uses on Xe2"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_guc_fwif.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_guc_fwif.h",
+      "bytes": 9857,
+      "sha256": "694e7bb95b23e00bd61bf9ebc9ab4f480710c93f14d8580aece89824882fc072",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "^#define GUC_CTL_MAX_DWORDS",
+          "lines": [
+            131
+          ],
+          "role": "fourteen boot parameter dwords"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/abi/guc_errors_abi.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/abi/guc_errors_abi.h",
+      "bytes": 5068,
+      "sha256": "56dfb2a66d897f17bdabd7a8ebd8beea2a24e5d90d0237c22c4a194662f6181b",
+      "license": "MIT",
+      "copyright": "Copyright 2014-2021 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "XE_GUC_LOAD_STATUS_READY\\s+=",
+          "lines": [
+            80
+          ],
+          "role": "ukernel ready code"
+        },
+        {
+          "pattern": "XE_BOOTROM_STATUS_RSA_FAILED\\s+=",
+          "lines": [
+            87
+          ],
+          "role": "boot ROM signature failure code"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/regs/xe_guc_regs.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/regs/xe_guc_regs.h",
+      "bytes": 5342,
+      "sha256": "518b2eb33f3f2a2fed764d3dd8ece7700d44142388363fe0d08e96adf95e3fa8",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "^#define GUC_STATUS\\s",
+          "lines": [
+            29
+          ],
+          "role": "status register and its fields"
+        },
+        {
+          "pattern": "^#define DMA_CTRL\\s",
+          "lines": [
+            77
+          ],
+          "role": "DMA control and its START_DMA and UOS_MOVE bits"
+        },
+        {
+          "pattern": "^#define UOS_RSA_SCRATCH_COUNT",
+          "lines": [
+            67
+          ],
+          "role": "64 RSA scratch registers"
+        },
+        {
+          "pattern": "^#define GUC_SHIM_CONTROL\\s",
+          "lines": [
+            49
+          ],
+          "role": "SHIM control fields"
         }
       ]
     }

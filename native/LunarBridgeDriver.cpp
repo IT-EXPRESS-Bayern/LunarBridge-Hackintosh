@@ -6,6 +6,13 @@
 #include <libkern/c++/OSBoolean.h>
 #include <kern/clock.h>
 #include <libkern/libkern.h>
+#include <IOKit/IOLib.h>
+
+// Fixed GGTT home of the GuC image: above every WOPCM size, below GUC_GGTT_TOP
+// with room for LB_VM_MAX_BUFFER. lb_ggtt_execute refuses it if occupied.
+static constexpr uint64_t LBGucImageGgtt = 0xFE000000;
+static constexpr uint32_t LBGucOwner = 0x47755243; // 'GuRC'
+static const char LBGucFirmwareName[] = "lnl_guc_70.bin";
 
 #if !defined(__x86_64__)
 #error The current Lunar Lake diagnostic backend requires x86_64.
@@ -74,6 +81,18 @@ void LunarBridgePCI::publishSnapshot() {
     setProperty("LBForceWakeCleanupStatus", wake.cleanupStatus, 32);
     setProperty("LBForceWakeResourcesRetained", wake.resourcesRetained != 0);
     setProperty("LBLunarLakeReadFlushWrites", wake.flushWrites, 32);
+    const auto &pat = _forcewake.patRun();
+    setProperty("LBPATStatus", _forcewake.patStatus(), 32);
+    if (_forcewake.topologyStatus() == 0) {
+        LBGtTopology topology = _forcewake.topology();
+        setProperty("LBGTTopology", &topology, sizeof(topology));
+        setProperty("LBGTEUCount", topology.totalEus, 32);
+        setProperty("LBGTComputeEngines", topology.ccsMask, 32);
+        setProperty("LBGTL3Banks", topology.l3Banks, 32);
+    }
+    setProperty("LBPATProgrammedAndVerified", _forcewake.patStatus() == LBPatOK);
+    setProperty("LBPATSemaphoreAcquires", pat.semaphores, 32);
+    setProperty("LBPATFirstMismatch", pat.firstMismatch, 32);
 }
 
 bool LunarBridgePCI::start(IOService *provider) {
@@ -108,6 +127,12 @@ bool LunarBridgePCI::start(IOService *provider) {
     auto optIn = OSDynamicCast(OSBoolean, getProperty("LBEnableMMIORead"));
     auto wakeOptIn = OSDynamicCast(OSBoolean, getProperty("LBEnableForceWakeProbe"));
     const bool wakeEnabled = wakeOptIn && wakeOptIn->isTrue();
+    // PAT programming is a separate opt-in and only runs inside a held wake.
+    auto patOptIn = OSDynamicCast(OSBoolean, getProperty("LBEnablePATProgramming"));
+    const bool patEnabled = wakeEnabled && patOptIn && patOptIn->isTrue();
+    auto gucOptIn = OSDynamicCast(OSBoolean, getProperty("LBEnableGuCLoad"));
+    const bool gucEnabled = patEnabled && gucOptIn && gucOptIn->isTrue();
+    _gucEnabled = gucEnabled;
     const bool enabled = (optIn && optIn->isTrue()) || wakeEnabled;
     _snapshot.flags = (pmPresent ? 1u : 0u) | (enabled ? 2u : 0u) |
                       (_dmaProbe ? 32u : 0u) | (wakeEnabled ? 64u : 0u);
@@ -117,7 +142,7 @@ bool LunarBridgePCI::start(IOService *provider) {
     uint32_t gfxOffset = 0, mediaOffset = 0;
     _snapshot.policy = lb_mmio_preflight(&input, _snapshot.barBytes, &gfxOffset, &mediaOffset);
     IOLockLock(_hardwareLock);
-    _forcewake.sample(pci, this, wakeEnabled, &_snapshot);
+    _forcewake.sample(pci, this, wakeEnabled, &_snapshot, patEnabled);
     if (!_forcewake.drained()) {
         // Exactly one service reference owns a possibly active request, BAR
         // mapping and provider-open token. A failed put must not unload them.
@@ -143,14 +168,174 @@ bool LunarBridgePCI::start(IOService *provider) {
     IOLockUnlock(_lock);
     trace(LBReady);
     registerService();
+    if (gucEnabled) {
+        // The image is read from Contents/Resources by the kext daemon; the
+        // callback holds this reference until it has run or is cancelled.
+        retain();
+        OSKextRequestTag tag = kOSKextRequestTagInvalid;
+        const OSReturn requested = OSKextRequestResource("de.nordapps.LunarBridge",
+                                                         LBGucFirmwareName, gucResourceArrived, this, &tag);
+        if (requested == kOSReturnSuccess) {
+            IOLockLock(_lock);
+            _gucRequest = tag;
+            IOLockUnlock(_lock);
+        } else {
+            _bringup.stage = LBBringupOpen;
+            _bringup.status = static_cast<uint32_t>(requested);
+            publishBringup();
+            release();
+        }
+    }
     return true;
+}
+
+void LunarBridgePCI::gucResourceArrived(OSKextRequestTag, OSReturn result, const void *data,
+                                        uint32_t bytes, void *context) {
+    auto self = static_cast<LunarBridgePCI *>(context);
+    IOLockLock(self->_lock);
+    self->_gucRequest = kOSKextRequestTagInvalid;
+    const bool stopping = self->_stopping;
+    IOLockUnlock(self->_lock);
+    if (!stopping) {
+        if (result == kOSReturnSuccess && data && bytes) {
+            self->loadGucFirmware(data, bytes);
+        } else {
+            self->_bringup.stage = LBBringupOpen;
+            self->_bringup.status = static_cast<uint32_t>(result);
+        }
+        self->publishBringup();
+    }
+    self->release();
+}
+
+void LunarBridgePCI::freeGucResources() {
+    if (_gucQuarantined) return;
+    if (_gucDma && _gucDma->reset() != kIOReturnSuccess) { _gucQuarantined = true; return; }
+    if (_gucDma) { delete _gucDma; _gucDma = nullptr; }
+    if (_gucImage) { _gucImage->release(); _gucImage = nullptr; }
+    if (_gucBinding) { IOFree(_gucBinding, sizeof(LBGgttBinding)); _gucBinding = nullptr; }
+    if (_gucPlan) { IOFree(_gucPlan, sizeof(LBGucLoadPlan)); _gucPlan = nullptr; }
+}
+
+void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
+    _bringup = {};
+    _bringup.stage = LBBringupOpen;
+    auto pci = OSDynamicCast(IOPCIDevice, getProvider());
+    // One buffer: the image, the minimal ADS sized by the CSS private data, the
+    // zeroed GuC log, hwconfig table and CT buffer, each page-aligned.
+    LBGuCFirmwareLayout css{};
+    LBGucAdsLayout ads{};
+    if (lb_guc_parse_css(static_cast<const uint8_t *>(firmware), bytes, &css) != LBFirmwareOK ||
+        lb_guc_ads_layout(css.privateDataBytes, &ads) != LBGucAdsOK) {
+        _bringup.stage = LBBringupLoadPlan; _bringup.status = kIOReturnBadArgument; return;
+    }
+    const uint64_t adsOffset = (uint64_t(bytes) + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
+    const uint64_t logOffset = (adsOffset + ads.totalBytes + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
+    const uint64_t rounded = logOffset + LB_GUC_LOG_BYTES + LB_GUC_HWCONFIG_BYTES + LB_CT_BYTES;
+    if (!pci || _gucImage || rounded > LB_VM_MAX_BUFFER) { _bringup.status = kIOReturnBadArgument; return; }
+    _gucRegions.ads = static_cast<uint32_t>(adsOffset);
+    _gucRegions.log = static_cast<uint32_t>(logOffset);
+    _gucRegions.hwconfig = _gucRegions.log + LB_GUC_LOG_BYTES;
+    _gucRegions.ct = _gucRegions.hwconfig + LB_GUC_HWCONFIG_BYTES;
+    _gucRegions.end = static_cast<uint32_t>(rounded);
+    _gucImage = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, rounded, LB_GPU_PAGE);
+    _gucBinding = static_cast<LBGgttBinding *>(IOMalloc(sizeof(LBGgttBinding)));
+    _gucPlan = static_cast<LBGucLoadPlan *>(IOMalloc(sizeof(LBGucLoadPlan)));
+    _gucDma = new LBDMAContext();
+    if (!_gucImage || !_gucBinding || !_gucPlan || !_gucDma) {
+        _bringup.status = kIOReturnNoMemory; freeGucResources(); return;
+    }
+    bzero(_gucBinding, sizeof(LBGgttBinding));
+    bzero(_gucPlan, sizeof(LBGucLoadPlan));
+    auto image = static_cast<uint8_t *>(_gucImage->getBytesNoCopy());
+    bzero(image, rounded);
+    memcpy(image, firmware, bytes);
+    IOReturn status = _gucDma->prepare(pci, _gucImage, LBGucOwner, rounded);
+    if (status != kIOReturnSuccess) { _bringup.status = status; freeGucResources(); return; }
+    _bringup.status = lb_ggtt_bind_prepare(_gucBinding, LBGucOwner, _gucDma->segmentData(),
+                                           _gucDma->segments(), LBGucImageGgtt, _snapshot.barBytes);
+    if (_bringup.status != LBVmOK) { freeGucResources(); return; }
+    IOLockLock(_hardwareLock);
+    if (_forcewake.drained())
+        _forcewake.bringUpGuc(pci, this, _gucBinding, image, bytes, &_gucRegions, &ads, _gucPlan, &_bringup);
+    else
+        _bringup.status = kIOReturnBusy;
+    IOLockUnlock(_hardwareLock);
+    // Any written PTE may still be cached or used by the GuC: keep everything.
+    if (_bringup.ggtt.ptesWritten) _gucQuarantined = true;
+    else freeGucResources();
+    IOLog("[LunarBridge] GuC bring-up stage=%u status=0x%08x guc=0x%08x ptes=%u ct=%u/0x%08x\n",
+          _bringup.stage, _bringup.status, _bringup.load.status.state, _bringup.ggtt.ptesWritten,
+          _bringup.ct.step, _bringup.ct.replyHeader);
+}
+
+IOReturn LunarBridgePCI::loadGucFirmware(const void *image, uint64_t bytes) {
+    if (!image || !bytes || bytes > LB_VM_MAX_BUFFER) return kIOReturnBadArgument;
+    IOLockLock(_lock);
+    // One bring-up per service: a second would need a GuC reset first.
+    const bool admitted = _gucEnabled && !_stopping && !_gucBusy && !_gucImage && !_gucQuarantined;
+    if (admitted) _gucBusy = true;
+    IOLockUnlock(_lock);
+    if (!admitted) return _gucEnabled ? kIOReturnExclusiveAccess : kIOReturnUnsupported;
+    bringUpGuc(image, static_cast<uint32_t>(bytes));
+    publishBringup();
+    IOLockLock(_lock);
+    _gucBusy = false;
+    IOLockUnlock(_lock);
+    return _bringup.stage == LBBringupDone ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+void LunarBridgePCI::publishBringup() {
+    setProperty("LBGuCBringupStage", _bringup.stage, 32);
+    setProperty("LBGuCBringupStatus", _bringup.status, 32);
+    setProperty("LBGuCLoaded", _bringup.stage == LBBringupDone || _bringup.stage >= LBBringupCt);
+    setProperty("LBGuCState", _bringup.load.status.state, 32);
+    setProperty("LBGuCBootrom", _bringup.load.status.bootrom, 32);
+    setProperty("LBGuCUkernel", _bringup.load.status.ukernel, 32);
+    setProperty("LBGuCAuth", _bringup.load.status.auth, 32);
+    setProperty("LBGuCFailedStep", _bringup.load.failedStep, 32);
+    setProperty("LBGuCWopcmSize", _bringup.wopcmSize, 32);
+    setProperty("LBGGTTPtesWritten", _bringup.ggtt.ptesWritten, 32);
+    setProperty("LBGGTTOccupiedPTE", _bringup.ggtt.occupiedPte, 64);
+    setProperty("LBGuCADSAddress", _bringup.adsGgtt, 32);
+    setProperty("LBGuCDoorbellsPopulated", _bringup.doorbellsPopulated, 32);
+    setProperty("LBGuCResourcesQuarantined", _gucQuarantined);
+    setProperty("LBGuCLogAddress", _bringup.logGgtt, 32);
+    setProperty("LBGuCCTAddress", _bringup.ctGgtt, 32);
+    setProperty("LBGuCCTEnabled", _bringup.stage == LBBringupDone || _bringup.stage == LBBringupCtRoundtrip);
+    setProperty("LBGuCCTStep", _bringup.ct.step, 32);
+    setProperty("LBGuCCTReply", _bringup.ct.replyHeader, 32);
+    setProperty("LBGuCCTError", _bringup.ct.error, 32);
+    setProperty("LBGuCCTHint", _bringup.ct.hint, 32);
+    setProperty("LBGuCScratch15", _bringup.ct.scratch15, 32);
+    // Crash, debug and capture state headers as the GuC left them; only the
+    // quarantined buffer can still hold them.
+    if (_gucQuarantined && _gucImage && _gucRegions.end) {
+        auto bytes = static_cast<uint8_t *>(_gucImage->getBytesNoCopy());
+        setProperty("LBGuCLogState", bytes + _gucRegions.log, LB_GUC_LOG_STATE_BYTES);
+        // The hwconfig KLV table as the GuC copied it.
+        if (_bringup.hwconfig.result == LBGucMmioOK && _bringup.hwconfigBytes <= LB_GUC_HWCONFIG_BYTES)
+            setProperty("LBGuCHwconfig", bytes + _gucRegions.hwconfig, _bringup.hwconfigBytes);
+    }
+    setProperty("LBGuCHwconfigBytes", _bringup.hwconfigBytes, 32);
+    setProperty("LBGuCCTRoundtrip", _bringup.exchange.result == LBGucMmioOK && _bringup.stage == LBBringupDone);
+    setProperty("LBGuCCTExchange", &_bringup.exchange, sizeof(_bringup.exchange));
+    setProperty("LBGuCHwconfigStep", _bringup.hwconfig.step, 32);
+    setProperty("LBGuCHwconfigReply", _bringup.hwconfig.replyHeader, 32);
 }
 
 void LunarBridgePCI::stop(IOService *provider) {
     IOLockLock(_lock);
     _stopping = true;
+    const OSKextRequestTag pendingGuc = _gucRequest;
+    _gucRequest = kOSKextRequestTagInvalid;
     const bool drained = _clients == 0 && _dmaSlots.retained() == 0;
     IOLockUnlock(_lock);
+    // A cancelled request never calls back, so its reference is dropped here;
+    // a callback already running drops its own.
+    void *context = nullptr;
+    if (pendingGuc != kOSKextRequestTagInvalid &&
+        OSKextCancelRequest(pendingGuc, &context) == kOSReturnSuccess && context == this) release();
     retryForcewake();
     setProperty("LBDMAResourcesDrained", drained);
     trace(LBStop);
@@ -357,7 +542,8 @@ IOReturn LunarBridgeUserClient::externalMethod(uint32_t selector, IOExternalMeth
         {invoke, 0, 0, 0, sizeof(LBForceWakeInfo)},
         {invoke, 0, 0, 0, sizeof(LBArcInterfaceReport)},
         {invoke, 0, sizeof(LBArcRequest), 0, sizeof(LBArcDecision)},
-        {invoke, 0, 0, 0, sizeof(LBArcPortReport)}
+        {invoke, 0, 0, 0, sizeof(LBArcPortReport)},
+        {invoke, 1, 0, 0, 0}
     };
     if (!args || selector >= LBSelectorCount) {
         traceRequest(LBMethodRejected, kIOReturnBadArgument, selector);
@@ -449,6 +635,11 @@ IOReturn LunarBridgeUserClient::perform(uint32_t selector, IOExternalMethodArgum
                 _dma->bytes(), LB_ABI_VERSION, _dma->segments(), _dma->ptes(),
                 _dma->ready() ? 1u : 0u, _dma->ready() ? 1u : 0u, 0};
             return kIOReturnSuccess;
+        case LBLoadGuCFirmware:
+            if (!args->scalarInput) return kIOReturnBadArgument;
+            if (!_buffer) return kIOReturnNotReady;
+            if (!args->scalarInput[0] || args->scalarInput[0] > _bytes) return kIOReturnBadArgument;
+            return _owner->loadGucFirmware(_buffer->getBytesNoCopy(), args->scalarInput[0]);
         case LBGetForceWakeInfo:
             return args->structureOutput &&
                 _owner->forcewakeInfo(static_cast<LBForceWakeInfo *>(args->structureOutput))

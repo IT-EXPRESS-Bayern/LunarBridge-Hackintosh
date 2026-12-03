@@ -80,7 +80,9 @@ def validate_bundle(source):
     if not isinstance(personality.get('LBEnableMMIORead'), bool) or \
        not isinstance(personality.get('LBDebugLogging'), bool) or \
        not isinstance(personality.get('LBEnableDMAPreparation', False), bool) or \
-       not isinstance(personality.get('LBEnableForceWakeProbe', False), bool): raise InstallerError('Ungültige Diagnose-Einstellungen')
+       not isinstance(personality.get('LBEnableForceWakeProbe', False), bool) or \
+       not isinstance(personality.get('LBEnablePATProgramming', False), bool) or \
+       not isinstance(personality.get('LBEnableGuCLoad', False), bool): raise InstallerError('Ungültige Diagnose-Einstellungen')
     return {'source': source, 'hashes': hashes, 'inspection': inspection, 'info': info}
 
 def target_state(efi):

@@ -39,4 +39,6 @@ public:
     uint32_t segments() const { return _ready ? _segmentCount : 0; }
     uint32_t ptes() const { return _ready ? _pteCount : 0; }
     uint64_t bytes() const { return _ready ? _bytes : 0; }
+    // Device-mapper IOVAs for a kernel-internal binder; never exported to user space.
+    const LBDmaSegment *segmentData() const { return _ready ? _segments : nullptr; }
 };

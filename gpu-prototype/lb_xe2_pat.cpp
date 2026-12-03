@@ -166,3 +166,86 @@ extern "C" uint32_t lb_xe2_pat_check_readback(const LBPatPlan *plan, const uint3
     }
     return LBPatOK;
 }
+
+namespace {
+struct PatExec {
+    const LBRegisterIO *io;
+    LBPatRun *run;
+    bool read(uint32_t offset, uint32_t *value) {
+        ++run->reads;
+        if (!io->read32(io->context, offset, value)) return false;
+        return *value != UINT32_MAX;  // all ones: the device fell off the bus
+    }
+    bool write(uint32_t offset, uint32_t value) {
+        ++run->writes;
+        return io->write32(io->context, offset, value);
+    }
+    // mcr_lock(): poll without sleeping until a read returns bit 0 set.
+    uint32_t lock() {
+        const uint64_t start = io->nowUs(io->context);
+        for (uint32_t i = 0; i < LB_PAT_SEMAPHORE_READS; ++i) {
+            uint32_t value = 0;
+            if (!read(LB_PAT_STEER_SEMAPHORE, &value)) return LBPatIO;
+            if ((value & 1) == 1) { ++run->semaphores; return LBPatOK; }
+            const uint64_t now = io->nowUs(io->context);
+            if (now < start) return LBPatClock;
+            if (now - start >= LB_PAT_SEMAPHORE_US) break;
+        }
+        return LBPatSemaphore;
+    }
+    uint32_t unlock() { return write(LB_PAT_STEER_SEMAPHORE, 1) ? LBPatOK : LBPatIO; }
+};
+}  // namespace
+
+extern "C" uint32_t lb_xe2_pat_execute(const LBPatPlan *plan, const LBForceWakeState *wake,
+                                       const LBRegisterIO *io, LBPatRun *out, uint32_t runBytes) {
+    if (!plan || !out || runBytes != sizeof(LBPatRun) || !valid_span(plan, sizeof(*plan)) ||
+        !valid_span(out, sizeof(*out)) || !io || !io->context || !io->read32 || !io->write32 ||
+        !io->nowUs) return LBPatInput;
+    if ((reinterpret_cast<uintptr_t>(plan) & 7) || (reinterpret_cast<uintptr_t>(out) & 3))
+        return LBPatAlignment;
+    if (overlap(out, sizeof(*out), plan, sizeof(*plan))) return LBPatAliasing;
+    if (plan->abi != LB_PAT_ABI || plan->structBytes != sizeof(LBPatPlan) || plan->reserved ||
+        plan->writeCount != LB_PAT_ENTRIES + 1 || plan->programmed) return LBPatInput;
+    // Only the graphics GT: its forcewake is the one this port holds, and a
+    // media plan would need the media GT base and plain writes.
+    if (plan->graphicsVerX100 != LB_PAT_LNL_VERX100 || plan->gtKind != LBPatGraphicsGt ||
+        !plan->multicastRequired) return LBPatPlatform;
+    if (!lb_forcewake_held(wake)) return LBPatNotAwake;
+    // Exactly the pinned table offsets and values; nothing a caller edited.
+    for (uint32_t i = 0; i < plan->writeCount; ++i) {
+        uint32_t offset = LB_PAT_ATS_OFFSET, value = kAtsValue;
+        if (i < LB_PAT_ENTRIES) { offset = index_offset(i); value = kTable[i]; }
+        if (plan->writes[i].offset != offset || plan->writes[i].value != value) return LBPatInput;
+    }
+
+    LBPatRun run{};
+    run.abi = LB_PAT_ABI;
+    run.structBytes = sizeof(LBPatRun);
+    run.failedWrite = run.firstMismatch = UINT32_MAX;
+    PatExec exec{io, &run};
+    uint32_t result = LBPatOK;
+    // xe_gt_mcr_multicast_write(): the selector already carries MCR_MULTICAST.
+    for (uint32_t i = 0; i < plan->writeCount && result == LBPatOK; ++i) {
+        result = exec.lock();
+        if (result != LBPatOK) { run.failedWrite = i; break; }
+        if (!exec.write(plan->writes[i].offset, plan->writes[i].value)) result = LBPatIO;
+        const uint32_t released = exec.unlock();
+        if (result == LBPatOK) result = released;
+        if (result != LBPatOK) run.failedWrite = i;
+    }
+    // xe_gt_mcr_unicast_read_any(): steer to group 0 / instance 0, multicast kept.
+    for (uint32_t i = 0; i < plan->writeCount && result == LBPatOK; ++i) {
+        result = exec.lock();
+        if (result != LBPatOK) break;
+        if (!exec.write(LB_PAT_MCR_SELECTOR, LB_PAT_MCR_MULTICAST) ||
+            !exec.read(plan->writes[i].offset, &run.readback[i])) result = LBPatIO;
+        const uint32_t released = exec.unlock();
+        if (result == LBPatOK) result = released;
+    }
+    if (result == LBPatOK)
+        result = lb_xe2_pat_check_readback(plan, run.readback, plan->writeCount, &run.firstMismatch);
+    run.result = result;
+    *out = run;
+    return result;
+}

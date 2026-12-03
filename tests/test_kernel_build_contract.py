@@ -85,8 +85,9 @@ class KernelBuildContractTests(unittest.TestCase):
                     module.main()
         kernels = [command for command in commands if '-c' in command]
         # Thirteen original kernel sources plus lb_arc_interface.cpp,
-        # lb_xe2_pat.cpp and lb_lrc.cpp.
-        self.assertEqual(len(kernels), 16)
+        # lb_xe2_pat.cpp, lb_lrc.cpp, lb_guc_load.cpp, lb_guc_ads.cpp, lb_guc_mmio.cpp
+        # and lb_gt_topology.cpp.
+        self.assertEqual(len(kernels), 20)
         for command in kernels:
             self.assertEqual(command.count('-fno-stack-check'), 1)
             self.assertIn('-mkernel', command)
@@ -112,8 +113,9 @@ class KernelBuildContractTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as status:
                     runpy.run_path(str(ROOT / 'gpu-prototype/build_gpu.py'), run_name='__main__')
             self.assertEqual(status.exception.code, 0)
-        # One Windows DLL command plus seventeen macOS object commands.
-        self.assertEqual(len(commands), 18)
+        # One Windows DLL command plus twenty-one macOS object commands (lb_guc_load,
+        # lb_guc_ads, lb_guc_mmio and lb_gt_topology joined the original seventeen).
+        self.assertEqual(len(commands), 22)
         windows, kernels = commands[0], commands[1:]
         self.assertEqual(windows[windows.index('-target') + 1], 'x86_64-windows-gnu')
         self.assertIn('-shared', windows)

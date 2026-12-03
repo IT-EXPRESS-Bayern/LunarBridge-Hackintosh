@@ -8,11 +8,38 @@
 #include <IOKit/pci/IOPCIDevice.h>
 #endif
 #include "../gpu-prototype/lb_forcewake.h"
+#include "../gpu-prototype/lb_xe2_pat.h"
+#include "../gpu-prototype/lb_ggtt_plan.h"
+#include "../gpu-prototype/lb_guc_load.h"
+#include "../gpu-prototype/lb_guc_ads.h"
+#include "../gpu-prototype/lb_guc_mmio.h"
+#include "../gpu-prototype/lb_gt_topology.h"
 #include "../gpu-prototype/lb_diagnostics.h"
 
 // A sleepable service lock serializes all calls. This adapter owns the BAR
 // mapping and exclusive provider open until its own request is released.
 // It never changes PCI command, power state, firmware, GGTT or engine registers.
+// With the separate PAT opt-in it also programs the graphics-GT PAT table, and
+// only inside the held wake: the PAT offsets and MCR steering open for that run.
+// Where a GuC bring-up stopped; status holds that stage's own result code.
+enum LBBringupStage : uint32_t {
+    LBBringupNone = 0, LBBringupOpen = 1, LBBringupPreflight = 2, LBBringupIdentity = 3,
+    LBBringupWake = 4, LBBringupPat = 5, LBBringupGgtt = 6, LBBringupLoadPlan = 7,
+    LBBringupLoad = 8, LBBringupRelease = 9, LBBringupDone = 10, LBBringupCt = 11,
+    LBBringupHwconfig = 12, LBBringupCtRoundtrip = 13
+};
+// Page-aligned regions of the one bring-up buffer behind the firmware image.
+struct LBGucBuffers { uint32_t ads, log, hwconfig, ct, end; };
+struct LBGucBringup {
+    uint32_t stage, status, wopcmSize, wopcmOffset;
+    uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
+    LBGgttRun ggtt;
+    LBGucLoadRun load;
+    uint32_t hwconfigGgtt, hwconfigBytes, ctHwconfigBytes, reserved;
+    LBGucMmioRun hwconfig, ct;
+    LBGucCtExchange exchange;
+};
+
 class LBForceWakeAdapter {
     IOPCIDevice *_pci = nullptr;
     IOService *_owner = nullptr;
@@ -23,6 +50,18 @@ class LBForceWakeAdapter {
     LBForceWakeState _wake{};
     LBForceWakeInfo _info{};
     bool _opened = false;
+    bool _patWindow = false, _gucWindow = false, _topoWindow = false;
+    LBGtTopology _topology{};
+    uint32_t _topologyStatus = 1;
+    void readTopology();
+    uint32_t _patStatus = LB_PAT_NOT_ATTEMPTED;
+    LBPatRun _patRun{};
+    void programPat();
+    bool open(IOPCIDevice *, IOService *, uint64_t minimumBar);
+    bool read64(uint64_t offset, uint64_t *value);
+    bool write64(uint64_t offset, uint64_t value);
+    static bool read64Thunk(void *, uint64_t, uint64_t *);
+    static bool write64Thunk(void *, uint64_t, uint64_t);
     bool guard(uint32_t offset);
     bool read32(uint32_t offset, uint32_t *value);
     bool write32(uint32_t offset, uint32_t value);
@@ -36,8 +75,22 @@ class LBForceWakeAdapter {
 public:
     void initialize();
     // The MMIO sample already requires four LNL dummy writes before each read.
-    void sample(IOPCIDevice *, IOService *, bool forcewake, LBDeviceSnapshot *);
+    void sample(IOPCIDevice *, IOService *, bool forcewake, LBDeviceSnapshot *,
+                bool programPat = false);
     uint32_t reset();
+    // One session after sample(): wake, PAT, GGTT bind of the mapped buffer
+    // (firmware image, then the zeroed ADS, log, hwconfig and CT regions),
+    // minimal ADS, GuC load, hwconfig query, CT registration, one polled CT
+    // round trip, release.
+    // Binding and plan scratch live on the heap.
+    void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
+                    uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,
+                    const LBGucAdsLayout *ads, LBGucLoadPlan *scratch, LBGucBringup *out);
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }
+    uint32_t patStatus() const { return _patStatus; }
+    // Fuse topology read in the last successful wake; status 0 when decoded.
+    const LBGtTopology &topology() const { return _topology; }
+    uint32_t topologyStatus() const { return _topologyStatus; }
+    const LBPatRun &patRun() const { return _patRun; }
 };

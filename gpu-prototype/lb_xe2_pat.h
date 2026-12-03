@@ -6,7 +6,7 @@
 // citations are in ../docs/ARC_PORT_SOURCES.json; license text in
 // ../LICENSES/MIT-Intel.txt. Own code remains GPL-3.0-only.
 #pragma once
-#include "lnl_platform.h"
+#include "lb_forcewake.h"
 
 // Xe2 / Lunar Lake PAT programming, ported from the Linux Arc driver.
 //
@@ -45,7 +45,8 @@ constexpr uint32_t LB_PAT_HIGHEST_OFFSET = LB_PAT_INDEX_RANGE1 +
 enum LBPatResult : uint32_t {
     LBPatOK = 0, LBPatInput = 1, LBPatPlatform = 2, LBPatRange = 3,
     LBPatIndex = 4, LBPatCacheKind = 5, LBPatReadback = 6, LBPatAliasing = 7,
-    LBPatAlignment = 8
+    LBPatAlignment = 8, LBPatNotAwake = 9, LBPatIO = 10, LBPatSemaphore = 11,
+    LBPatClock = 12
 };
 
 enum LBPatGtKind : uint32_t { LBPatGraphicsGt = 0, LBPatMediaGt = 1 };
@@ -102,6 +103,24 @@ struct LBPatPlan {
 static_assert(sizeof(LBPatWrite) == 8, "PAT write wire ABI");
 static_assert(sizeof(LBPatPlan) == 64 + LB_PAT_MAX_WRITES * 8, "PAT plan wire ABI");
 
+// xe_gt_mcr.c on graphics 12.70+: a multicast write holds STEER_SEMAPHORE
+// (acquired when a read returns 1, 10 us atomic wait; released by writing 1).
+// PAT lies in the Xe2 LPG INSTANCE0 range, so a steered read is group 0,
+// instance 0 with MCR_MULTICAST kept set, i.e. the selector value 1 << 31.
+constexpr uint32_t LB_PAT_STEER_SEMAPHORE = 0xFD0;
+constexpr uint32_t LB_PAT_MCR_SELECTOR = 0xFD4;
+constexpr uint32_t LB_PAT_MCR_MULTICAST = 1u << 31;
+constexpr uint32_t LB_PAT_SEMAPHORE_US = 10;
+constexpr uint32_t LB_PAT_SEMAPHORE_READS = 64;
+constexpr uint32_t LB_PAT_NOT_ATTEMPTED = 0xFFFFFFFF;
+
+struct LBPatRun {
+    uint32_t abi, structBytes, result, failedWrite;
+    uint32_t writes, reads, semaphores, firstMismatch;
+    uint32_t readback[LB_PAT_MAX_WRITES];
+};
+static_assert(sizeof(LBPatRun) == 32 + LB_PAT_MAX_WRITES * 4, "PAT run ABI");
+
 extern "C" {
 // Encoded Xe2 table value of one index; reserved indices encode as zero.
 LNL_API uint32_t lb_xe2_pat_entry_value(uint32_t index, uint32_t *out);
@@ -122,4 +141,8 @@ LNL_API uint32_t lb_xe2_pat_plan(uint32_t graphicsVerX100, uint32_t gtKind,
 // plan order and complete; a mismatch names the first offending write index.
 LNL_API uint32_t lb_xe2_pat_check_readback(const LBPatPlan *plan, const uint32_t *values,
                                           uint32_t count, uint32_t *firstMismatch);
+// Programs a graphics-GT plan under a held forcewake lease, then reads every
+// entry back through group 0 / instance 0 steering and checks it.
+LNL_API uint32_t lb_xe2_pat_execute(const LBPatPlan *plan, const LBForceWakeState *wake,
+                                   const LBRegisterIO *io, LBPatRun *run, uint32_t runBytes);
 }

@@ -11,6 +11,7 @@ constexpr uint32_t LB_FW_REQUEST = 0x10001;
 constexpr uint32_t LB_FW_RELEASE = 0x10000;
 constexpr uint32_t LB_LNL_READ_FLUSH = 0x130030;
 constexpr uint64_t LB_FW_TIMEOUT_US = 50000;
+constexpr uint32_t LB_FW_STATE_MAGIC = 0x4c424657;
 
 enum LBWakeResult : uint32_t {
     LBWakeOK = 0, LBWakeBadIO = 1, LBWakeBadState = 2, LBWakeBusy = 3,
@@ -49,4 +50,6 @@ LNL_API uint32_t lb_forcewake_init(LBForceWakeState *state);
 LNL_API uint32_t lb_forcewake_get(LBForceWakeState *state, const LBRegisterIO *io);
 LNL_API uint32_t lb_forcewake_put(LBForceWakeState *state, const LBRegisterIO *io);
 LNL_API int lb_forcewake_drained(const LBForceWakeState *state);
+// True only for the live, resolved lease lb_forcewake_get() made.
+LNL_API int lb_forcewake_held(const LBForceWakeState *state);
 }

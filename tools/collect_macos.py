@@ -3,6 +3,7 @@
 """Collect only LunarBridge diagnostic data on native macOS; no system changes."""
 import argparse
 import ctypes as c
+import hashlib
 import json
 from pathlib import Path
 import platform
@@ -19,6 +20,62 @@ def command(args):
     except subprocess.TimeoutExpired: return 124, b''
     return proc.returncode, proc.stdout
 
+CT_EXCHANGE_FIELDS = ('abi', 'structBytes', 'result', 'fence', 'h2gHead', 'h2gTail', 'g2hHead',
+                      'g2hTail', 'descStatus', 'messages', 'replyHeader', 'ctResult')
+
+
+LOG_STATE_FIELDS = ('marker0', 'marker1', 'readPtr', 'writePtr', 'size', 'sampledWritePtr',
+                    'wrapOffset', 'flags', 'version')
+
+
+def decode_log_state(data):
+    """Three packed guc_log_buffer_state records; flags bit 0 flush, bits 4:1 full count."""
+    result = {}
+    for index, name in enumerate(('crash', 'debug', 'capture')):
+        chunk = data[36 * index:36 * index + 36]
+        if len(chunk) < 36: break
+        record = {field: int.from_bytes(chunk[4 * i:4 * i + 4], 'little') for i, field in enumerate(LOG_STATE_FIELDS)}
+        record['flushToFile'] = record['flags'] & 1
+        record['bufferFullCount'] = (record['flags'] >> 1) & 0xf
+        result[name] = record
+    return result
+
+
+TOPOLOGY_FIELDS = ('fuse4', 'mirrorFuse3', 'euEnable', 'geometryDssRaw', 'computeDssRaw',
+                   'geometryDss', 'computeDss', 'euPerDss', 'ccsMask', 'l3NodeMask',
+                   'l3BankPattern', 'l3Banks', 'totalEus')
+
+
+def decode_hwconfig(data):
+    """KLV walk of xe_guc_hwconfig_dump(): key, length in dwords, values."""
+    words = [int.from_bytes(data[i:i + 4], 'little') for i in range(0, len(data) - len(data) % 4, 4)]
+    entries, index = [], 0
+    while index + 3 <= len(words):
+        key, length = words[index], words[index + 1]
+        index += 2
+        values = words[index:index + length]
+        entries.append({'key': key, 'values': values, 'truncated': len(values) < length})
+        index += length
+    return {'entries': entries, 'trailing_bytes': max(0, len(words) - index) * 4 + len(data) % 4}
+
+
+def decode_properties(properties):
+    """Readable views of the raw bring-up blobs; the raw hex stays in the report."""
+    raw = properties.get('LBGuCHwconfig')
+    if isinstance(raw, bytes): properties['LBGuCHwconfigDecoded'] = decode_hwconfig(raw)
+    raw = properties.get('LBGuCCTExchange')
+    if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
+        properties['LBGuCCTExchangeDecoded'] = {
+            name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    raw = properties.get('LBGuCLogState')
+    if isinstance(raw, bytes): properties['LBGuCLogStateDecoded'] = decode_log_state(raw)
+    raw = properties.get('LBGTTopology')
+    if isinstance(raw, bytes) and len(raw) == 4 * len(TOPOLOGY_FIELDS):
+        properties['LBGTTopologyDecoded'] = {
+            name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(TOPOLOGY_FIELDS)}
+    return properties
+
+
 def filtered_registry(nodes):
     result = []
     if isinstance(nodes, list):
@@ -29,11 +86,23 @@ def filtered_registry(nodes):
                    'LBGraphicsIP', 'LBMediaIP', 'LBTraceCapacity', 'LBCpuBufferMaxBytes',
                    'LBGPUExecutionSupported', 'LBMetalSupported', 'LBStage', 'LBEnableMMIORead', 'LBDebugLogging',
                    'LBEnableDMAPreparation', 'LBDMAMappingVerifiedOnTarget', 'LBDMATeardownQuarantined',
-                   'LBDMAQuarantineSlots', 'LBDMAResourcesDrained', 'LBEnableForceWakeProbe',
+                   'LBDMAQuarantineSlots', 'LBDMAResourcesDrained', 'LBEnableForceWakeProbe', 'LBEnablePATProgramming', 'LBPATStatus',
+                   'LBPATProgrammedAndVerified', 'LBPATSemaphoreAcquires', 'LBPATFirstMismatch',
+                   'LBEnableGuCLoad', 'LBGuCBringupStage', 'LBGuCBringupStatus', 'LBGuCLoaded',
+                   'LBGuCState', 'LBGuCBootrom', 'LBGuCUkernel', 'LBGuCAuth', 'LBGuCFailedStep',
+                   'LBGuCWopcmSize', 'LBGGTTPtesWritten', 'LBGGTTOccupiedPTE',
+                   'LBGuCResourcesQuarantined', 'LBGuCADSAddress', 'LBGuCDoorbellsPopulated',
+                   'LBGuCLogAddress', 'LBGuCLogState', 'LBGuCCTAddress', 'LBGuCCTEnabled',
+                   'LBGuCCTStep', 'LBGuCCTReply', 'LBGuCCTError', 'LBGuCCTHint', 'LBGuCScratch15',
+                   'LBGuCHwconfig', 'LBGuCHwconfigBytes', 'LBGuCHwconfigStep', 'LBGuCHwconfigReply',
+                   'LBGuCCTRoundtrip', 'LBGuCCTExchange', 'LBGTTopology', 'LBGTEUCount',
+                   'LBGTComputeEngines', 'LBGTL3Banks',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
-        properties = {key: value for key, value in nodes.items() if key in allowed and
-                      isinstance(value, (bool, int, str))}
+        properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and
+                                        isinstance(value, (bool, int, str, bytes))})
+        properties = {key: value.hex() if isinstance(value, bytes) else value
+                      for key, value in properties.items()}
         if properties: result.append(properties)
         result.extend(filtered_registry(nodes.get('IORegistryEntryChildren', [])))
     return result
@@ -76,7 +145,36 @@ def cpu_memory_roundtrip(kit, connection, task, call, dma_required=False):
     if dma_info is not None: result['dma_preparation'] = dma_info
     return result
 
-def collect_iokit(memory_test=False, dma_test=False):
+def guc_firmware_upload(kit, connection, task, image):
+    """Hand the GuC image to a driver built with --guc-load (selector 10).
+    The kernel copies it before use; the result details are LBGuC* properties."""
+    if not image or len(image) > 1024 * 1024:
+        raise ValueError('GuC image must be 1..1048576 bytes')
+    rounded = (len(image) + 4095) & ~4095
+    requested, granted = (c.c_uint64 * 1)(rounded), (c.c_uint64 * 1)()
+    count = c.c_uint32(1)
+    status = kit.IOConnectCallMethod(connection, 1, requested, 1, None, 0, granted, c.byref(count), None, None)
+    if status: raise RuntimeError(f'Buffer allocation: 0x{status:08x}')
+    if count.value != 1 or granted[0] < len(image): raise ValueError('Buffer smaller than the image')
+    kit.IOConnectMapMemory64.argtypes = [c.c_uint32, c.c_uint32, c.c_uint32,
+        c.POINTER(c.c_uint64), c.POINTER(c.c_uint64), c.c_uint32]
+    kit.IOConnectMapMemory64.restype = c.c_uint32
+    kit.IOConnectUnmapMemory64.argtypes = [c.c_uint32, c.c_uint32, c.c_uint32, c.c_uint64]
+    kit.IOConnectUnmapMemory64.restype = c.c_uint32
+    address, size = c.c_uint64(), c.c_uint64()
+    status = kit.IOConnectMapMemory64(connection, 0, task, c.byref(address), c.byref(size), 1)
+    if status: raise RuntimeError(f'Buffer mapping: 0x{status:08x}')
+    try:
+        if size.value < len(image): raise ValueError('Mapped buffer smaller than the image')
+        c.memmove(address.value, image, len(image))
+    finally:
+        kit.IOConnectUnmapMemory64(connection, 0, task, address.value)
+    scalars = (c.c_uint64 * 1)(len(image))
+    status = kit.IOConnectCallMethod(connection, 10, scalars, 1, None, 0, None, None, None, None)
+    return {'bytes': len(image), 'sha256': hashlib.sha256(image).hexdigest(),
+            'status': f'0x{status:08x}', 'loaded': status == 0}
+
+def collect_iokit(memory_test=False, dma_test=False, guc_image=None):
     kit = c.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit')
     system = c.CDLL('/usr/lib/libSystem.B.dylib')
     task = c.c_uint32.in_dll(system, 'mach_task_self_').value
@@ -134,6 +232,9 @@ def collect_iokit(memory_test=False, dma_test=False):
             except (OSError, RuntimeError, ValueError) as exc:
                 report['cpu_memory_test'] = {'state': 'failed', 'error': str(exc), 'gpu_execution_tested': False}
                 if dma_test: report['dma_preparation_test'] = report['cpu_memory_test']
+        if guc_image is not None:
+            try: report['guc_bringup'] = guc_firmware_upload(kit, connection.value, task, guc_image)
+            except (OSError, RuntimeError, ValueError) as exc: report['guc_bringup'] = {'error': str(exc)}
         cursor = 0
         for _ in range(8):
             try: batch = decode_batch(call(3, TraceBatch(), (cursor,)))
@@ -155,6 +256,7 @@ def main():
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--memory-test', action='store_true', help='Test the private 4 KiB CPU buffer; never submit GPU work')
     parser.add_argument('--dma-test', action='store_true', help='Explicit 4 KiB IOKit DMA preparation probe; requires driver opt-in; never bind GPU memory')
+    parser.add_argument('--guc-firmware', type=Path, help='lnl_guc_70.bin to hand to a --guc-load driver; runs the GuC bring-up once')
     parser.add_argument('--minutes', type=int, default=10, choices=range(1, 61))
     args = parser.parse_args()
     if sys.platform != 'darwin': raise SystemExit('Dieser Sammler benötigt natives macOS; hier wurde keine Geräteprobe ausgeführt.')
@@ -163,7 +265,8 @@ def main():
     for name, option in [('macos_version', '-productVersion'), ('macos_build', '-buildVersion')]:
         status, data = command(['/usr/bin/sw_vers', option])
         if status == 0: report[name] = data.decode('utf-8', 'replace').strip()
-    try: report.update(collect_iokit(args.memory_test, args.dma_test))
+    guc_image = args.guc_firmware.read_bytes() if args.guc_firmware else None
+    try: report.update(collect_iokit(args.memory_test, args.dma_test, guc_image))
     except (OSError, RuntimeError, ValueError) as exc: report['iokit_error'] = str(exc)
     status, data = command(['/usr/sbin/ioreg', '-r', '-c', 'LunarBridgePCI', '-a'])
     if status == 0:

@@ -16,6 +16,113 @@ Der eigene Shaderbaustein samt nachgewiesener Herkunft ist in [gpu-toolchain](..
 
 `LBEnableForceWakeProbe=true` aktiviert beim Service-Start genau eine Main-GT-Get/Put-Transaktion. Standardmäßig ist die Eigenschaft `false`. Der Adapter überprüft exakte PCI-/Subsystem-/Klassenwerte, PM-Capability, Memory-Decode, Provider-On, PCI-D0, Provider-Open und die vollständige BAR-Abdeckung bis `0x380D90`. Vor jedem Registerzugriff wird der aktuelle Zustand erneut geprüft; er wird nicht automatisch verändert.
 
+`LBEnablePATProgramming=true` (Build-Flag `--pat-program`, schaltet Forcewake-Probe und MMIO-Lesen mit ein) programmiert innerhalb des gehaltenen Wakes die 33 PAT-Register des Grafik-GT über `lb_xe2_pat_execute`: pro Schreib- und Lesezugriff wird `STEER_SEMAPHORE` (`0xFD0`) wie `mcr_lock()` in `xe_gt_mcr.c` höchstens 10 µs ohne Schlafen gepollt und danach mit `1` freigegeben; gelesen wird über `MTL_MCR_SELECTOR` (`0xFD4`) mit Gruppe 0, Instanz 0 und gesetztem `MCR_MULTICAST`. Der Adapter öffnet diese Offsets nur für die Dauer des Laufs. Ergebnis: `LBPATStatus` (0 = programmiert und zurückgelesen), `LBPATProgrammedAndVerified`, `LBPATSemaphoreAcquires`, `LBPATFirstMismatch`.
+
+### GuC-Bring-up (`LBEnableGuCLoad`, Build-Flag `--guc-load`)
+
+Schaltet Forcewake-Probe und PAT mit ein. Nach `start()` fordert der Kext über
+`OSKextRequestResource` die Datei `Contents/Resources/lnl_guc_70.bin` an. Sie
+wird **nicht** mitgeliefert: Sie stammt aus `linux-firmware` (`xe/lnl_guc_70.bin`,
+Intel-Firmwarelizenz) und muss vor dem Laden in das Bundle kopiert werden.
+Der Kext-Daemon liefert Ressourcen nur für Kexts mit Bundle auf der Platte; ein
+rein über OpenCore `Kernel/Add` injizierter Kext bekommt die Datei so nicht
+(`LBGuCBringupStage=1` mit dem `OSReturn` als Status). Dafür gibt es den
+Upload über den User-Client (Selektor 10, `LBLoadGuCFirmware`): Der Sammler
+legt das Image in den geteilten Puffer und übergibt die Länge; der Kern kopiert
+es vor jeder Verwendung in eigenen Speicher. Pro Dienst läuft genau ein
+Bring-up.
+
+```bash
+sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin
+```
+
+Ablauf in genau einer Sitzung unter dem gehaltenen Haupt-GT-Wake:
+
+1. Image in einen seitenweise ausgerichteten Puffer kopieren, über den
+   Geräte-Mapper des PCI-Providers mappen (`LBDMAContext`), PAT2-Quell- und
+   globale GGTT-Arena bei `0xFE000000` vorbereiten (`lb_ggtt_bind_prepare`).
+2. BAR mit vollem GSM mappen, Preflight, GMD-Grafikversion muss 20.04 sein.
+3. Forcewake holen, PAT programmieren und zurücklesen.
+4. GGTT-Einträge schreiben (`lb_ggtt_execute`, verweigert bei belegten Zeilen),
+   Barriere, TLB-Invalidierung.
+5. WOPCM-Register lesen, Ladeplan bauen, `lb_guc_load_execute` ausführen.
+6. Forcewake immer freigeben, Mapping schließen.
+
+Von den 14 Bootparametern sind wie in `guc_init_params()` für den ersten Lauf
+`LOG_PARAMS`, `DEBUG = GUC_LOG_DISABLED`, `DEVID = 0x64a0 << 16 | Revision`
+und `ADS` gesetzt; `FEATURE` und `WA` bleiben wie in Linux null. Der Logpuffer
+folgt seitenweise ausgerichtet hinter der ADS (`lb_guc_log_param`): eine Seite
+Zustandsköpfe, Crash 8 KiB und Debug 64 KiB wie im Nicht-Debug-Linux, Capture
+abweichend 4 KiB statt 1 MiB (die minimale ADS meldet keine Capture-Listen, und
+der gesamte Bring-up-Puffer ist auf 1 MiB begrenzt), also `LOG_PARAMS =
+logGgtt | 0x3d3`. Nach dem Lauf stehen die drei gepackten 36-Byte-Zustände
+`guc_log_buffer_state` (Crash, Debug, Capture; Lese-/Schreibzeiger, Größe,
+Flush- und Überlaufzähler) als `LBGuCLogState` im Bericht, solange der Puffer in
+Quarantäne gehalten wird.
+
+Mit dem PAT-Opt-in liest der Kext im selben Wake vor der PAT-Programmierung
+die Fuse-Topologie des Grafik-GT wie `xe_gt_topology_init()` und
+`read_compute_fuses_from_reg()` (`lb_gt_topology.*`, nur lesend): `XEHP_FUSE4`
+(`0x9114`, CCS-Maske), `MIRROR_FUSE3` (`0x9118`, L3-Knoten und Bankmuster),
+`XELP_EU_ENABLE` (`0x9134`, ein Bit je SIMD16-EU), Geometrie- und
+Compute-DSS (`0x913c`, `0x9144`). Bericht: `LBGTTopology` (roh und
+abgeleitet), `LBGTEUCount`, `LBGTComputeEngines`, `LBGTL3Banks`. Der reine
+Forcewake-Probe bleibt unverändert bei GMD und Forcewake-Paar.
+
+Läuft der uKernel, fragt der Kext wie `xe_guc_hwconfig_init()` zuerst die
+hwconfig-Tabelle ab (Stufe 12): `GET_HWCONFIG` (`0x4100`) mit Adresse und Größe
+null liefert die Größe, ein zweiter Request kopiert sie in einen eigenen
+8-KiB-Bereich hinter dem Log. Die Tabelle steht danach roh als
+`LBGuCHwconfig` im Bericht (Größe `LBGuCHwconfigBytes`). Danach folgt wie in
+`xe_guc_enable_communication()` die CT-Registrierung (`lb_guc_mmio.*`), noch
+unter demselben Wake: ein 136-KiB-CT-Puffer hinter der hwconfig-Tabelle (zwei 2-KiB-Deskriptoren, H2G 4 KiB,
+G2H 128 KiB), sechs `HOST2GUC_SELF_CFG`-KLVs (`0x0903`, `0x0902`, `0x0904` für
+H2G, `0x0906`, `0x0905`, `0x0907` für G2H) und `HOST2GUC_CONTROL_CTB` mit
+`ENABLE`, jeweils als MMIO-HXG-Request wie `xe_guc_mmio_send_recv()`:
+Dwords in `VF_SW_FLAG(0..3)` (`0x190240`), Posting-Read, Doorbell
+`GUC_HOST_INTERRUPT` (`0x1901f0`), 50 ms Warten auf das ORIGIN-Bit mit einem
+Wiederholversuch bei verlorener Antwort, BUSY bis 1 s, RETRY abweichend von
+Linux auf 16 Versuche begrenzt. Jeder SELF_CFG muss genau einen KLV bestätigen,
+CONTROL_CTB null. Danach wird `SOFT_SCRATCH(15)` (Exception, Crash-Dump)
+gelesen und gelöscht. Interrupts werden nicht eingeschaltet; G2H bleibt
+gepollt. Stufe 11 (`LBBringupCt`) steht für diesen Schritt.
+
+Als erster CT-Verkehr (Stufe 13, `lb_guc_ct_request`) geht dieselbe
+hwconfig-Größenabfrage noch einmal als H2G-Nachricht (Fence 1) durch den
+Ring: CTB-Kopf und HXG-Request wie `h2g_write()`, Ring vor Deskriptor-Tail vor
+Doorbell (volle Barrieren), dann bis zu 1 s Polling des G2H-Deskriptors wie
+`g2h_read()` (Status außer `DISABLED` ist fatal, Head wird nach jeder Nachricht
+zurückgeschrieben) bis zur Antwort mit passendem Fence. Die Antwort muss die
+per MMIO gemeldete Größe bestätigen. Eine Nachricht, die über das Ringende
+liefe, wird verweigert statt wie in Linux mit NOPs aufgefüllt (nur eine
+Anfrage pro Lauf). 10 heißt jetzt: GuC geladen, CT aktiv und Roundtrip
+bestätigt (`LBGuCCTRoundtrip`); `LBGuCCTExchange` enthält Ergebnis, Fence,
+H2G/G2H-Head/Tail, Deskriptorstatus, Nachrichtenzahl und Antwortkopf. Die ADS liegt im selben
+DMA-Puffer direkt hinter dem Image (nächste Seite) und wird wie
+`xe_guc_ads_populate_minimal()` gefüllt (`lb_guc_ads.*`): Scheduler-Policies
+(`dpc_promote_time` 500000 µs, 15 Work-Items, gültig), Mapping-Tabelle komplett
+ungültig (32), Doorbells pro SQIDI aus `DIST_DBS_POPULATED` (`0xd08`, unter dem
+Wake gelesen) und die Zeiger auf Policies, System-Info und den privaten
+Firmwarebereich (Größe aus dem CSS-Header). Die gepackten Strukturoffsets aus
+`xe_guc_fwif.h`/`abi/guc_capture_abi.h` wurden gegen eine kompilierte Kopie der
+Upstream-Strukturen geprüft (`__guc_ads_blob` ohne Endteil = 21820 Bytes). Ein
+erfolgreicher RSA-Check und uCode-Start ist an `LBGuCBootrom`/`LBGuCUkernel`
+ablesbar, auch wenn der uKernel danach mangels ADS mit einem Fehlercode stehen
+bleibt. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
+Bindung nie mehr freigegeben (`LBGuCResourcesQuarantined`).
+
+Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
+3 Identität, 4 Wake, 5 PAT, 6 GGTT, 7 Ladeplan, 8 Laden, 9 Freigabe,
+10 fertig mit CT-Roundtrip, 11 CT-Registrierung,
+12 hwconfig, 13 CT-Roundtrip), `LBGuCBringupStatus`, `LBGuCLoaded`,
+`LBGuCState`, `LBGuCBootrom`, `LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
+`LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`, `LBGuCADSAddress`,
+`LBGuCDoorbellsPopulated`, `LBGuCLogAddress`, `LBGuCLogState`,
+`LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
+7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
+`LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`
+(1 Größe, 2 Kopie), `LBGuCHwconfigReply`, `LBGuCCTRoundtrip`, `LBGuCCTExchange`.
+
 Die tatsächlichen GMD-Werte müssen Grafik-IP `2004` und Media-IP `2000` ergeben. Ein **tatsächlich gelesener** Media-GMD-Wert null gilt als fused-off. Ein ausgefallener Media-Read wird niemals als null ausgegeben. Unerwartete IPs und All-ones-MMIO werden abgewiesen.
 
 Der Main-GT-Request verwendet Control `0xA188` mit maskierten Werten `0x10001` für Get und `0x10000` für Put. Die ACK stammt von `0xDFC`, Kernelrequestor-Bit 0. Vorhandenes Control- oder ACK-Bit 0 wird als fremde Anforderung behandelt; es wird nicht übernommen oder freigegeben. Andere Requestorbits bleiben erhalten. Get und Put haben jeweils eine 50-ms-ACK-Frist, zusätzlich eine feste Pollgrenze; die Frist wird vor und nach jedem Read kontrolliert. Ein verspäteter ACK bestätigt keinen Erfolg. Thread-Descheduling kann die tatsächliche Laufzeit verlängern; es erzeugt keinen falschen rechtzeitigen ACK.

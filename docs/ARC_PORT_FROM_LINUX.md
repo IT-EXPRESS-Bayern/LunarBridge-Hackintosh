@@ -3,7 +3,7 @@
 
 Stand: 12. Oktober 2026. Dieses Dokument beschreibt die erste Etappe, in der
 Hardwareverträge des Linux-Arc-Treibers **portiert** und nicht nur verglichen
-werden. Quellen, Hashes und 62 Zeilennachweise stehen in
+werden. Quellen, Hashes und 85 Zeilennachweise stehen in
 [ARC_PORT_SOURCES.json](ARC_PORT_SOURCES.json); der Schnittstellenvergleich,
 auf dem die Form aufsetzt, in [ARC_INTERFACE_DIFF.md](ARC_INTERFACE_DIFF.md).
 
@@ -40,6 +40,7 @@ Linux-Quelltext eingebettet: jeder Wert ist eigener C++-Code mit Nachweis.
 | `xe_pat.c`: `xe2_pat_table`, `_PAT_INDEX`, `program_pat`/`program_pat_mcr`, `xe_pat_init_early` | `gpu-prototype/lb_xe2_pat.*` | Aus Funktionszeigern und MMIO-Aufrufen wird ein geordneter Schreibplan mit 33 Einträgen plus Lesekontrolle. Der Plan schreibt nichts; der Aufrufer hält Forcewake, besitzt die BAR und prüft das Ergebnis. |
 | `xe_lrc.c`, `regs/xe_lrc_layout.h`, `regs/xe_engine_regs.h`, `xe_vm.c`, `instructions/xe_mi_commands.h` | `gpu-prototype/lb_lrc.*` | Aus einer GEM-Allokation mit `iosys_map`-Zugriffen wird ein Layout plus zehn Kontextimage-Dword-Schreibvorgänge, Ringsteuerwort, PPGTT-Wurzeleintrag, erste Ringinstruktion und Kontextdeskriptor in Speicher, den die Kext selbst besitzt. |
 | `xe_pt.c`: `xe_pt_create`, `xe_pt_populate_empty`, `xe_pt_stage_bind_entry`; `xe_vm.c`: `xelp_pde_encode_bo`, `xe_vm_pdp4_descriptor`; `xe_pci.c`: `XE2_GFX_FEATURES` | `gpu-prototype/lb_ppgtt.*` | Aus Buffer-Objekten pro Tabellenebene wird ein begrenzter Pool vom Aufrufer gemappter 4-KiB-Seiten, in dem der Port den fünfstufigen Baum aufbaut. Dazu ein Walker, der die kodierten Einträge wie die GPU auflöst, und eine vollständige Strukturprüfung als Lesekontrolle. |
+| `xe_guc.c`: `guc_write_params`, `guc_prepare_xfer`, `guc_xfer_rsa`, `guc_wait_ucode`, `guc_load_done`; `xe_uc_fw.c`: `uc_fw_xfer`; `xe_wopcm.c`; `xe_mocs.c` | `gpu-prototype/lb_guc_load.*` | Aus sechs Funktionen mit direkten MMIO-Zugriffen wird eine geordnete Schrittliste (Schreiben, Read-Modify-Write, Schreiben mit Lesekontrolle, DMA-Poll, Statuspoll) plus Klassifikator und Auswertung dessen, was ein nativer Ausführer beobachtet hat. |
 | `xe_lrc.c`: `lrc->desc` | `lb_arc_interface_queue_registration` | Die Anfrage trägt jetzt die **GGTT-Adresse** (`lrcGpuAddress`); den Deskriptor setzt der Port zusammen. Vorher hätte ein Client Privilege- und Addressing-Mode-Bits selbst bestimmen können. |
 
 ### PAT: 33 Schreibvorgänge, zwei Bereiche, ein Index
@@ -196,22 +197,67 @@ und verlorene Blätter mit Tabelle und Slot. Unabhängig davon dekodiert der Tes
 die rohen Tabellenbytes mit den aus `xe_gtt_defs.h` gelesenen Bitpositionen
 selbst.
 
+### GuC-Ladefolge: ein Plan, den ein Ausführer abarbeitet
+
+Linux lädt die GuC über `xe_wopcm_init()`, `guc_write_params()`,
+`guc_prepare_xfer()`, `guc_xfer_rsa()`, `uc_fw_xfer()` und `guc_wait_ucode()`.
+`lb_guc_load_plan` macht daraus eine Liste von höchstens 96 Schritten in genau
+dieser Reihenfolge:
+
+1. WOPCM: Lunar Lake ist integriert und kein Meteor Lake, also 2 MiB. Ohne HuC
+   liegt die GuC-Partition bei 16 KiB, ihre Größe ist der Rest bis unter die
+   36 KiB Kontextreserve, auf 4 KiB abgerundet. Größe und Offset werden
+   geschrieben und **zurückgelesen**. Hat das BIOS die Partition bereits
+   gesperrt, bleibt sie und wird gegen 8 MiB geprüft; ein halb gesperrtes
+   Registerpaar weist der Port ab (eigene Regel, Linux würde neu schreiben).
+2. `SOFT_SCRATCH(0) = 0`, dann die 14 Parameterdwords. Deren Inhalt (Log, ADS,
+   Workarounds, Feature- und Device-ID-Flags) ist noch nicht portiert; der Plan
+   trägt die Werte des Aufrufers und meldet das als fehlende Qualifikation.
+3. `GUC_SHIM_CONTROL` mit Read-Cache-, SRAM-, WOPCM- und Clock-Gating-Bits plus
+   MOCS-Index 3 (Xe2), `GT_PM_CONFIG` mit Doorbell-Enable, und
+   `ARAT_EXPIRED_INTRMSK` in `PMINTRMSK` gelöscht.
+4. RSA: ein Schlüssel über 256 Byte wird per GGTT-Adresse übergeben, einer mit
+   genau 256 Byte über die 64 Scratch-Register; kürzer weist der Port ab, wie
+   `guc_xfer_rsa()` mit `-ENOMEM`.
+5. DMA: CSS-Header plus uCode aus dem GGTT nach WOPCM `0x2000`, `DMA_CTRL` als
+   Masked-Write mit `UOS_MOVE | START_DMA`, Poll auf `START_DMA = 0` mit
+   100 ms, danach `UOS_MOVE` wieder aus.
+6. `GUC_STATUS`-Poll bis zu einem Endzustand, drei Sekunden wie im
+   Release-Build.
+
+Die Firmware wird dabei selbst mit `lb_guc_parse_css` geparst, nicht vom
+Aufrufer übernommen, und muss im GGTT oberhalb der größten WOPCM und unterhalb
+von `GUC_GGTT_TOP` liegen. `lb_guc_load_status` klassifiziert jeden
+Statuswert exakt wie `guc_load_done()`; `lb_guc_load_evaluate` nimmt die
+Beobachtungen eines Ausführers (Lesewerte, DMA-Status, letzter Status, jeweils
+mit Dauer) und nennt den ersten fehlgeschlagenen Schritt.
+
+`lb_guc_load_execute` arbeitet den Plan über `LBRegisterIO` ab und nutzt
+dieselbe Bewertung wie die Auswertung. Er verweigert ohne gehaltenen
+Forcewake-Lease (`NotAwake`), lehnt jeden Schritt außerhalb der
+GuC-Laderegister vor dem ersten Zugriff ab (`Policy`), wertet `0xFFFFFFFF`
+als verlorenes Gerät (`IO`), begrenzt jeden Poll auf Timeout/1 ms + 2 Runden,
+erkennt eine rückwärts laufende Uhr (`Clock`) und schreibt nach einem
+DMA-Timeout trotzdem noch das Löschen von `UOS_MOVE`, wie `uc_fw_xfer`.
+
 ## Verifikation
 
 | Nachweis | Umfang |
 | --- | --- |
 | `tests/test_arc_port.py` | 31 Tests: **jeder** erwartete Wert wird aus den gepinnten Intel-Quellen geparst und gegen das kompilierte Modul geprüft — alle 32 Tabellenwerte, alle 32 Registeroffsets, die Cache-Indizes, Layout, Dword-Offsets, Steuerworte, Deskriptor, PDE und Ringinstruktion; dazu die Bundle-Form des Apple-Vorbilds |
 | `tests/test_ppgtt.py` | 19 Tests: Ebenenzahl, VA-Breite, Verzeichnis- und Blattbits aus den gepinnten Quellen; Bindungen aus echten `lb_vm_stage_ptes`-Einträgen, unabhängiger Python-Walker, 120 Zufallsbindungen gegen ein Modell, Abweisungen ohne Seiteneffekt, erkannte Manipulationen |
+| `tests/test_guc_load.py` | 19 Tests: Register, Felder, Reihenfolge, WOPCM-Aufteilung, MOCS-Index, Timeouts und alle Statuscodes aus den gepinnten Quellen; der erwartete Plan wird aus diesen Fakten neu gebaut und Schritt für Schritt verglichen; alle 32 768 Kombinationen aus Ukernel- und Boot-ROM-Code klassifiziert; jede Fehlerart benennt ihren Schritt; der Ausführer gegen ein simuliertes GT: voller Lauf schreibt exakt den Plan, ohne Forcewake und bei fremden Registern kein Zugriff, WOPCM ohne Latch, DMA-Timeout mit UOS_MOVE-Löschung, Statusfehler, Statustimeout, IO-Fehler, Uhr rückwärts |
 | `tests/test_arc_interface.py` | 52 Tests, einschließlich der vom LRC-Port zusammengesetzten GuC-Registrierung und des Portberichts von Selector 9 |
 | `tests/test_interface_diff.py` | 13 Tests des Schnittstellenvergleichs gegen dieselben Pins |
 | `tests/test_kernel_build_contract.py` | Kernelflags und Quellenzahl des Kextbuilds, jetzt 16 Kernelquellen |
-| `.github/workflows/interface-diff.yml` | Linux-CI: Quellen holen, Module bauen, alle vier Suiten |
+| `.github/workflows/interface-diff.yml` | Linux-CI: Quellen holen, Module bauen, alle fünf Suiten |
 | `.github/workflows/native-build.yml` | Intel-macOS-CI: beide Module in der Host-Bibliothek und im Kextbuild |
 
 Ein Transkriptionsfehler im Port fällt damit im Test auf, nicht erst am Gerät:
 Die Erwartungswerte stehen nicht im Test, sondern werden aus `xe_pat.c`,
 `xe_lrc.c`, `xe_lrc_layout.h`, `xe_engine_regs.h`, `xe_mi_commands.h`,
-`xe_instr_defs.h`, `xe_gtt_defs.h`, `xe_vm.c`, `xe_pt.c` und `xe_pci.c` gelesen.
+`xe_instr_defs.h`, `xe_gtt_defs.h`, `xe_vm.c`, `xe_pt.c`, `xe_pci.c`, `xe_guc.c`,
+`xe_uc_fw.c`, `xe_wopcm.c`, `xe_mocs.c`, `xe_guc_fwif.h` und `guc_errors_abi.h` gelesen.
 
 ## Die Spiegelung des Apple-Bundles: Stand und offene Punkte
 
@@ -276,8 +322,12 @@ nachweisbar, und ein Metal-Gerät existiert nicht.
    CPU-Speicher. Offen bleiben die Pool-Seiten aus dem Geräte-DMA-Mapper, die
    Sichtbarkeit der Tabellenschreibzugriffe für die GPU und die
    TLB-Invalidierung nach jeder Bindung.
-4. GuC-Ladefolge portieren (DMA-Register, Statuspolling, Authentifizierung),
-   dann Registrierung und Submit mit echtem Fenceabschluss.
+4. ~~GuC-Ladefolge portieren~~ — als Plan erledigt in `lb_guc_load.*`. Der Ausführer
+   `lb_guc_load_execute` steht (Forcewake-Pflicht, Registerfilter, begrenzte
+   Polls). Offen sind seine Verdrahtung im Kext hinter der Opt-in-Probe, die
+   Ausführung des PAT-Plans, die Parameterinhalte (ADS, Log,
+   Workarounds), dann CT-Puffer, Registrierung und Submit mit echtem
+   Fenceabschluss.
 5. Erst danach die Display- und Metal-Seite, für die der öffentliche
    IOAccel-Vertrag nicht ausreicht. Welche Klassen, Familienabhängigkeiten und
    IOKit-Methoden dort gebraucht werden, lässt sich aus dem letzten

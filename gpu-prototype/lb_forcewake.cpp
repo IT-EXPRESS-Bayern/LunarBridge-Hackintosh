@@ -2,7 +2,7 @@
 // Copyright 2026 IT-EXPRESS Bayern and LunarBridge contributors.
 #include "lb_forcewake.h"
 
-static constexpr uint32_t Magic = 0x4c424657;
+static constexpr uint32_t Magic = LB_FW_STATE_MAGIC;
 
 static bool valid(const LBForceWakeState *s) {
     if (!s || s->magic != Magic || s->references > 65535 || s->owned > 1 ||
@@ -105,4 +105,9 @@ extern "C" uint32_t lb_forcewake_put(LBForceWakeState *s, const LBRegisterIO *io
 
 extern "C" int lb_forcewake_drained(const LBForceWakeState *s) {
     return valid(s) && !s->owned && !s->references;
+}
+
+extern "C" int lb_forcewake_held(const LBForceWakeState *state) {
+    return state && state->magic == LB_FW_STATE_MAGIC && state->references && state->owned &&
+           state->awake && !state->unresolved;
 }
