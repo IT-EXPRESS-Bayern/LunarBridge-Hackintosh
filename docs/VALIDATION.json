@@ -299,12 +299,12 @@
   "real_efi_or_ssd_modified": false,
   "loadable_gpu_kext_built": false,
   "independent_modules": {
-    "I2C": "https://github.com/IT-EXPRESS-Bayern/LunarBridge-I2C",
-    "HDR_Samsung": "https://github.com/IT-EXPRESS-Bayern/LunarBridge-HDR-Samsung",
-    "native_compatibility": "https://github.com/IT-EXPRESS-Bayern/LunarBridge-Native-Compatibility",
-    "Windows_compatibility": "https://github.com/IT-EXPRESS-Bayern/LunarBridge-Windows-Compatibility",
-    "camera": "https://github.com/IT-EXPRESS-Bayern/LunarBridge-Camera",
-    "OpenCore": "https://github.com/IT-EXPRESS-Bayern/LunarBridge-OpenCore"
+    "I2C": "not published",
+    "HDR_Samsung": "not published",
+    "native_compatibility": "not published",
+    "Windows_compatibility": "not published",
+    "camera": "not published",
+    "OpenCore": "not published"
   },
   "actual_gpu_registers_read": false,
   "native_macos_hardware_tests": 0,

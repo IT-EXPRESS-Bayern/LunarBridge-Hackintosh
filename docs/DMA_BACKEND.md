@@ -98,7 +98,7 @@ Apples veröffentlichte Tahoe-26.0-Exportverträge enthalten den Geräte-Mapper
 und die benötigten Intel-DMA-Anschlüsse. Das inline implementierte
 `gen64IOVMSegments` verwendet das tatsächlich importierte `genIOVMSegments`.
 Eine Quell-Exportliste bestätigt noch nicht die ABI des ausgelieferten Kernels.
-Der getrennte [Schnittstellenprüfer](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Native-Compatibility)
+Der getrennte Schnittstellenprüfer (derzeit nicht veröffentlicht)
 unterscheidet diesen Quellvertrag von tatsächlich ausgewählten Provider-Binärdateien.
 
 Primärquellen: [Apple IOMapper](https://developer.apple.com/documentation/kernel/iomapper),

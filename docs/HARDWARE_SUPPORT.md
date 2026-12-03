@@ -35,7 +35,8 @@ generic Realtek layout. Full machine ACPI tables are excluded from this repo.
 ## Independent I2C project
 
 The source patch, original license files, five separate native kexts and build
-qualification now live in [LunarBridge-I2C](https://github.com/IT-EXPRESS-Bayern/LunarBridge-I2C).
+qualification now live in the separate LunarBridge-I2C project, which is currently
+not published.
 They are no longer part of this graphics repository.
 
 Base VoodooI2C source commit:

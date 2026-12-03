@@ -1,6 +1,6 @@
 # Nativer Arc-130V-Anschluss und eigener Xe2-Shader
 
-Der erste Versuch wird ausdrücklich **ohne Firmware-UEFI-Secure-Boot** vorbereitet. Die Profilauswahl steht im separaten [OpenCore-Modul](https://github.com/IT-EXPRESS-Bayern/LunarBridge-OpenCore/blob/main/docs/TEST_PROFILES.md). Sie ersetzt weder die native Kext-Zulassung noch den fehlenden Grafikstapel. Die externe SSD und Windows-Startauswahl bleiben das Ziel.
+Der erste Versuch wird ausdrücklich **ohne Firmware-UEFI-Secure-Boot** vorbereitet. Die Profilauswahl steht im separaten OpenCore-Modul, das derzeit nicht veröffentlicht ist. Sie ersetzt weder die native Kext-Zulassung noch den fehlenden Grafikstapel. Die externe SSD und Windows-Startauswahl bleiben das Ziel.
 
 | Stufe | Implementierung und bestätigte Prüfung |
 | --- | --- |

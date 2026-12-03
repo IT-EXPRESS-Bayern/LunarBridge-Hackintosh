@@ -6,18 +6,19 @@ hat eigene Gerätezuordnung, Buildausgabe, Diagnose und Rücknahme. Eine gemeins
 Downloadsammlung darf mehrere eigenständige Pakete enthalten; sie führt deren
 Kernelcode und Gerätezuordnung nicht in einem Treiber zusammen.
 
-Jedes größere Modul erhält außerdem ein eigenes öffentliches Git-Repository
-mit eigenen Quellen, Abhängigkeiten, Builds und Prüfberichten.
+Jedes größere Modul wird in einem eigenen Repository mit eigenen Quellen,
+Abhängigkeiten, Builds und Prüfberichten geführt. Außer der Grafik werden diese
+Module derzeit im Hintergrund weitergeführt und sind nicht veröffentlicht.
 
 | Modul | Repository |
 | --- | --- |
 | Grafik und Grafik-Installer | [LunarBridge-Hackintosh](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Hackintosh) |
-| I2C, GPIO und HID | [LunarBridge-I2C](https://github.com/IT-EXPRESS-Bayern/LunarBridge-I2C) |
-| HDR und Samsung-Firmwarefunktionen | [LunarBridge-HDR-Samsung](https://github.com/IT-EXPRESS-Bayern/LunarBridge-HDR-Samsung) |
-| Native Softwarekompatibilität | [LunarBridge-Native-Compatibility](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Native-Compatibility) |
-| Windows-Programme unter macOS | [LunarBridge-Windows-Compatibility](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Windows-Compatibility) |
-| IPU7 / OV02E10 Kamera | [LunarBridge-Camera](https://github.com/IT-EXPRESS-Bayern/LunarBridge-Camera) |
-| OpenCore, Bootauswahl und Vertrauenskette | [LunarBridge-OpenCore](https://github.com/IT-EXPRESS-Bayern/LunarBridge-OpenCore) |
+| I2C, GPIO und HID | LunarBridge-I2C (nicht veröffentlicht) |
+| HDR und Samsung-Firmwarefunktionen | LunarBridge-HDR-Samsung (nicht veröffentlicht) |
+| Native Softwarekompatibilität | LunarBridge-Native-Compatibility (nicht veröffentlicht) |
+| Windows-Programme unter macOS | LunarBridge-Windows-Compatibility (nicht veröffentlicht) |
+| IPU7 / OV02E10 Kamera | LunarBridge-Camera (nicht veröffentlicht) |
+| OpenCore, Bootauswahl und Vertrauenskette | LunarBridge-OpenCore (nicht veröffentlicht) |
 
 | Komponente | Eigene Paketgrenze | Aktueller Stand |
 | --- | --- | --- |
