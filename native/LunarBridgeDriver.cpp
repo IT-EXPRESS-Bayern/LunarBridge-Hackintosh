@@ -242,9 +242,9 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
         _bringup.stage = LBBringupLoadPlan; _bringup.status = kIOReturnBadArgument; return;
     }
     // Then one render LRC, the RCS0 status page, the PPGTT tables, the target
-    // and the page the PPGTT address is moved to.
+    // the page the PPGTT address is moved to and the batch page.
     const uint64_t lrcOffset = logOffset + LB_GUC_LOG_BYTES + LB_GUC_HWCONFIG_BYTES + LB_CT_BYTES;
-    const uint64_t rounded = lrcOffset + lrc.totalBytes + (3 + LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE;
+    const uint64_t rounded = lrcOffset + lrc.totalBytes + (4 + LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE;
     if (!pci || _gucImage || rounded > LB_VM_MAX_BUFFER) { _bringup.status = kIOReturnBadArgument; return; }
     _gucRegions.ads = static_cast<uint32_t>(adsOffset);
     _gucRegions.log = static_cast<uint32_t>(logOffset);
@@ -255,6 +255,7 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _gucRegions.pdp = _gucRegions.hwsp + LB_GPU_PAGE;
     _gucRegions.target = _gucRegions.pdp + LB_FIRST_PPGTT_TABLES * LB_GPU_PAGE;
     _gucRegions.remap = _gucRegions.target + LB_GPU_PAGE;
+    _gucRegions.batch = _gucRegions.remap + LB_GPU_PAGE;
     _gucRegions.end = static_cast<uint32_t>(rounded);
     _gucImage = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, rounded, LB_GPU_PAGE);
     _gucBinding = static_cast<LBGgttBinding *>(IOMalloc(sizeof(LBGgttBinding)));
@@ -273,10 +274,11 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _bringup.status = lb_ggtt_bind_prepare(_gucBinding, LBGucOwner, _gucDma->segmentData(),
                                            _gucDma->segments(), LBGucImageGgtt, _snapshot.barBytes);
     if (_bringup.status != LBVmOK) { freeGucResources(); return; }
-    // DMA addresses of the PPGTT tables, target and remap page.
-    for (uint32_t page = 0; page < LB_FIRST_PPGTT_TABLES + 2; ++page) {
+    // DMA addresses of the PPGTT tables, target, remap and batch page.
+    for (uint32_t page = 0; page < LB_FIRST_PPGTT_TABLES + 3; ++page) {
         const uint64_t offset = page < LB_FIRST_PPGTT_TABLES ? _gucRegions.pdp + page * LB_GPU_PAGE
-                              : page == LB_FIRST_PPGTT_TABLES ? _gucRegions.target : _gucRegions.remap;
+                              : page == LB_FIRST_PPGTT_TABLES ? _gucRegions.target
+                              : page == LB_FIRST_PPGTT_TABLES + 1 ? _gucRegions.remap : _gucRegions.batch;
         uint64_t dma = 0, at = 0;
         for (uint32_t i = 0; i < _gucDma->segments(); at += _gucDma->segmentData()[i].bytes, ++i) {
             const LBDmaSegment &seg = _gucDma->segmentData()[i];
@@ -285,7 +287,8 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
         if (!dma) { _bringup.status = kIOReturnDMAError; freeGucResources(); return; }
         if (page < LB_FIRST_PPGTT_TABLES) _gucRegions.tableDma[page] = dma;
         else if (page == LB_FIRST_PPGTT_TABLES) _gucRegions.targetDma = dma;
-        else _gucRegions.remapDma = dma;
+        else if (page == LB_FIRST_PPGTT_TABLES + 1) _gucRegions.remapDma = dma;
+        else _gucRegions.batchDma = dma;
     }
     IOLockLock(_hardwareLock);
     if (_forcewake.drained())
@@ -399,6 +402,16 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBTLBInvalExchange", &_bringup.tlbExchange, sizeof(_bringup.tlbExchange));
     setProperty("LBResubmitExchange", &_bringup.resubmitExchange, sizeof(_bringup.resubmitExchange));
     setProperty("LBTLBInvalidationVerified", st == LBBringupDone && _bringup.remapStep == 5);
+    setProperty("LBGraphicsRevid", _bringup.graphicsRevid, 32);
+    setProperty("LBJobStep", _bringup.jobStep, 32);
+    setProperty("LBJobStatus", _bringup.jobStatus, 32);
+    setProperty("LBJobSeqno", _bringup.jobSeqno, 32);
+    setProperty("LBJobStartSeqno", _bringup.jobStartSeqno, 32);
+    setProperty("LBJobValue", _bringup.jobValue, 32);
+    setProperty("LBJobDwords", _bringup.jobDwords, 32);
+    setProperty("LBJobElapsedUs", _bringup.jobElapsedUs, 32);
+    setProperty("LBJobExchange", &_bringup.jobExchange, sizeof(_bringup.jobExchange));
+    setProperty("LBBatchJobCompleted", st == LBBringupDone && _bringup.jobStep == 4);
     setProperty("LBGuCCTExchange", &_bringup.exchange, sizeof(_bringup.exchange));
     setProperty("LBGuCHwconfigStep", _bringup.hwconfig.step, 32);
     setProperty("LBGuCHwconfigReply", _bringup.hwconfig.replyHeader, 32);

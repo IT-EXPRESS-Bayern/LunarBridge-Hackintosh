@@ -111,6 +111,47 @@ constexpr uint32_t LB_MI_STORE_DWORD_DWORDS = 4;
 constexpr uint32_t LB_MI_COPY_MEM_MEM = (0x2eu << 23) | (5 - 2);
 constexpr uint32_t LB_MI_COPY_SRC_GGTT = 1u << 22, LB_MI_COPY_DST_GGTT = 1u << 21;
 constexpr uint32_t LB_MI_COPY_DWORD_DWORDS = 5;
+// xe_ring_ops.c job emission (__emit_job_gen12_render_compute). MI and
+// PIPE_CONTROL encodings from instructions/xe_mi_commands.h and
+// xe_gpu_commands.h; the scratch dword from xe_lrc.h.
+constexpr uint32_t LB_MI_USER_INTERRUPT = 0x2u << 23, LB_MI_ARB_CHECK = 0x5u << 23;
+constexpr uint32_t LB_MI_BATCH_BUFFER_START = 0x31u << 23, LB_MI_BB_PPGTT = 1u << 8;
+constexpr uint32_t LB_MI_STORE_REGISTER_MEM = (0x24u << 23) | (4 - 2);
+constexpr uint32_t LB_MI_SRM_USE_GGTT = 1u << 22, LB_MI_SRM_ADD_CS_OFFSET = 1u << 19;
+constexpr uint32_t LB_GFX_OP_PIPE_CONTROL6 = (0x3u << 29) | (0x3u << 27) | (0x2u << 24) | (6 - 2);
+constexpr uint32_t LB_PC0_L3_READ_ONLY_CACHE_INVALIDATE = 1u << 10, LB_PC0_HDC_PIPELINE_FLUSH = 1u << 9;
+constexpr uint32_t LB_PC_COMMAND_CACHE_INVALIDATE = 1u << 29, LB_PC_TILE_CACHE_FLUSH = 1u << 28;
+constexpr uint32_t LB_PC_AMFS_FLUSH = 1u << 25, LB_PC_GLOBAL_GTT_IVB = 1u << 24;
+constexpr uint32_t LB_PC_LRI_POST_SYNC = 1u << 23, LB_PC_STORE_DATA_INDEX = 1u << 21;
+constexpr uint32_t LB_PC_CS_STALL = 1u << 20, LB_PC_GLOBAL_SNAPSHOT_RESET = 1u << 19;
+constexpr uint32_t LB_PC_TLB_INVALIDATE = 1u << 18, LB_PC_PSD_SYNC = 1u << 17;
+constexpr uint32_t LB_PC_QW_WRITE = 1u << 14, LB_PC_DEPTH_STALL = 1u << 13;
+constexpr uint32_t LB_PC_RENDER_TARGET_CACHE_FLUSH = 1u << 12;
+constexpr uint32_t LB_PC_INSTRUCTION_CACHE_INVALIDATE = 1u << 11;
+constexpr uint32_t LB_PC_TEXTURE_CACHE_INVALIDATE = 1u << 10, LB_PC_FLUSH_ENABLE = 1u << 7;
+constexpr uint32_t LB_PC_DC_FLUSH_ENABLE = 1u << 5, LB_PC_VF_CACHE_INVALIDATE = 1u << 4;
+constexpr uint32_t LB_PC_CONST_CACHE_INVALIDATE = 1u << 3, LB_PC_STATE_CACHE_INVALIDATE = 1u << 2;
+constexpr uint32_t LB_PC_STALL_AT_SCOREBOARD = 1u << 1, LB_PC_DEPTH_CACHE_FLUSH = 1u << 0;
+// PIPE_CONTROL_3D_ENGINE_FLAGS: cleared for compute-class queues.
+constexpr uint32_t LB_PC_3D_ENGINE_FLAGS = LB_PC_RENDER_TARGET_CACHE_FLUSH | LB_PC_DEPTH_CACHE_FLUSH |
+    LB_PC_TILE_CACHE_FLUSH | LB_PC_DEPTH_STALL | LB_PC_STALL_AT_SCOREBOARD | LB_PC_PSD_SYNC |
+    LB_PC_AMFS_FLUSH | LB_PC_VF_CACHE_INVALIDATE | LB_PC_GLOBAL_SNAPSHOT_RESET;
+constexpr uint32_t LB_LRC_PPHWSP_FLUSH_INVAL_SCRATCH = 0x34 * 4;
+constexpr uint32_t LB_RING_CTX_TIMESTAMP = 0x3a8, LB_RING_NOPID = 0x94;
+constexpr uint32_t LB_RING_JOB_MAX_DWORDS = 48;
+// Wa_16020292621 covers graphics 20.04 steps A0 up to B0; GMD revid 4 is B0.
+constexpr uint32_t LB_GMD_REVID_B0 = 4;
+
+struct LBRingJob {
+    uint32_t engineClass;    // LBLrcRenderClass or LBLrcComputeClass
+    uint32_t pphwspGgtt;     // the context's PPHWSP: seqno, start seqno, timestamp
+    uint64_t batchAddress;   // PPGTT address of the first batch dword
+    uint32_t seqno;
+    uint32_t flushTlb;       // job->ring_ops_flush_tlb after a rebind
+    uint32_t graphicsRevid;  // GMD_ID revid, for Wa_16020292621
+    uint32_t mmioBase;       // engine ring base, for RING_NOPID
+};
+static_assert(sizeof(LBRingJob) == 32, "ring job ABI");
 // Engine MMIO bases (regs/xe_engine_regs.h): RCS0 and CCS0-3.
 constexpr uint32_t LB_RENDER_RING_BASE = 0x02000;
 constexpr uint32_t LB_COMPUTE_RING_BASE[4] = {0x1a000, 0x1c000, 0x1e000, 0x26000};
@@ -218,6 +259,13 @@ LNL_API uint32_t lb_mi_copy_dword_ggtt(uint32_t dstGgtt, uint32_t srcGgtt,
                                       uint32_t out[LB_MI_COPY_DWORD_DWORDS]);
 LNL_API uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
                                        uint32_t out[LB_MI_STORE_DWORD_DWORDS]);
+// One render or compute job exactly as __emit_job_gen12_render_compute()
+// emits it on Xe2 without a user fence: timestamp copy, preparser off,
+// PIPE_CONTROL invalidate, preparser on, start seqno, MI_BATCH_BUFFER_START
+// (PPGTT), render cache flush, PIPE_CONTROL seqno write, user interrupt and,
+// below B0, the RING_NOPID post-sync workaround. *dwords is even.
+LNL_API uint32_t lb_ring_job_emit(const LBRingJob *job, uint32_t *out, uint32_t capacity,
+                                 uint32_t *dwords);
 // The same store through the context's PPGTT (MI_SDI_GGTT clear): a 48-bit
 // canonical-low virtual address, dword aligned.
 LNL_API uint32_t lb_mi_store_dword_ppgtt(uint64_t gpuAddress, uint32_t value,

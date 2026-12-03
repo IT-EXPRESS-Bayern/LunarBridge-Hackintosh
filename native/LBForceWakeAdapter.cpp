@@ -308,11 +308,13 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
         r.hwconfig + LB_GUC_HWCONFIG_BYTES > r.ct || r.ct + LB_CT_BYTES > r.lrc ||
         ((r.lrc | r.hwsp | r.pdp | r.target) & (LB_GPU_PAGE - 1)) || r.hwsp < r.lrc ||
         r.pdp < r.hwsp + LB_GPU_PAGE || r.target < r.pdp + LB_FIRST_PPGTT_TABLES * LB_GPU_PAGE ||
-        (r.remap & (LB_GPU_PAGE - 1)) || r.remap < r.target + LB_GPU_PAGE ||
-        r.remap + LB_GPU_PAGE > r.end || r.end > binding->plan.bytes) return;
-    for (uint32_t i = 0; i < LB_FIRST_PPGTT_TABLES + 2; ++i) {
+        ((r.remap | r.batch) & (LB_GPU_PAGE - 1)) || r.remap < r.target + LB_GPU_PAGE ||
+        r.batch < r.remap + LB_GPU_PAGE || r.batch + LB_GPU_PAGE > r.end ||
+        r.end > binding->plan.bytes) return;
+    for (uint32_t i = 0; i < LB_FIRST_PPGTT_TABLES + 3; ++i) {
         const uint64_t dma = i < LB_FIRST_PPGTT_TABLES ? r.tableDma[i]
-                           : i == LB_FIRST_PPGTT_TABLES ? r.targetDma : r.remapDma;
+                           : i == LB_FIRST_PPGTT_TABLES ? r.targetDma
+                           : i == LB_FIRST_PPGTT_TABLES + 1 ? r.remapDma : r.batchDma;
         if (!dma || (dma & (LB_GPU_PAGE - 1)) || dma >= LB_GPU_DMA_LIMIT) return;
     }
     const void *firmware = buffer;
@@ -330,6 +332,7 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
     if (out->status == LBReadAllowed) {
         out->stage = LBBringupIdentity;
         out->status = read32(gfxOffset, &gmd) && lnl_decode_gmd(gmd, &graphics) ? graphics.version_x100 : 0;
+        _graphicsRevid = out->graphicsRevid = graphics.revision;
     }
     if (out->stage != LBBringupIdentity || out->status != LB_GUC_LOAD_LNL_VERX100) {
         closeMapping(); update(); return;
@@ -587,6 +590,72 @@ void LBForceWakeAdapter::remapAndResubmit(uint8_t *buffer, const LBGucBuffers &r
     out->remapStep = 5;
 }
 
+// The third submission in the form every later job takes: a batch buffer in
+// the context's PPGTT, started from the ring by the xe_ring_ops sequence with
+// its seqno written to the PPHWSP by a PIPE_CONTROL, which the CPU polls the
+// way the Linux fence does. The batch lands in a page not bound before, so no
+// TLB invalidation precedes it; flushTlb follows the earlier rebind.
+void LBForceWakeAdapter::runBatchJob(uint8_t *buffer, const LBGucBuffers &r,
+                                     LBGuCSchedulerContext *context, uint32_t *ringWords,
+                                     uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out) {
+    auto callbacks = io();
+    auto *tables = reinterpret_cast<uint64_t *>(buffer + r.pdp);
+    const uint64_t tableBytes = uint64_t(LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE;
+    auto *batch = reinterpret_cast<uint32_t *>(buffer + r.batch);
+    uint64_t leaf = 0;
+    out->jobStatus = lb_mi_store_dword_ppgtt(LB_FIRST_PPGTT_VA + LB_JOB_OFFSET, LB_JOB_VALUE, batch);
+    batch[LB_MI_STORE_DWORD_DWORDS] = LB_MI_BATCH_BUFFER_END;
+    batch[LB_MI_STORE_DWORD_DWORDS + 1] = LB_MI_NOOP;
+    if (out->jobStatus == LBLrcOK)
+        out->jobStatus = lb_xe2_page_entry(LBPpgtt4K, r.batchDma, LB_PAT_INDEX_WB, 1, &leaf);
+    if (out->jobStatus == LBVmOK)
+        out->jobStatus = lb_ppgtt_bind(&_ppgtt, tables, tableBytes, LB_JOB_BATCH_VA, &leaf, 1);
+    if (out->jobStatus != LBVmOK) return;
+    out->jobStep = 1;
+
+    const LBRingJob job{LBLrcRenderClass, out->lrcGgtt + (pphwsp - r.lrc), LB_JOB_BATCH_VA, LB_JOB_SEQNO,
+                        1, _graphicsRevid, LB_RENDER_RING_BASE};
+    const uint32_t at = out->remapRingTail / 4;
+    out->jobStatus = lb_ring_job_emit(&job, ringWords + at, LB_RING_JOB_MAX_DWORDS, &out->jobDwords);
+    if (out->jobStatus != LBLrcOK) return;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    imageWords[LB_CTX_RING_TAIL] = (at + out->jobDwords) * 4;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    LBGuCSchedulerPacket packet{};
+    LBCtMessage reply{};
+    out->schedulerStatus = lb_guc_scheduler_encode(context, 1, 1, LBGuCSubmit, nullptr, 0x8006, &packet);
+    out->jobStatus = out->schedulerStatus == LBGuCSchedulerOK
+        ? lb_guc_ct_post(&_wake, &callbacks, buffer + r.ct, LB_CT_BYTES, &packet.message, 0, LB_GUC_CT_REPLY_US,
+                         &out->jobExchange, sizeof(out->jobExchange), &reply)
+        : static_cast<uint32_t>(LBGucMmioProtocol);
+    if (out->jobStatus == LBGucMmioOK) out->schedulerStatus = lb_guc_scheduler_commit(context, 1, 1, &packet);
+    if (out->jobStatus != LBGucMmioOK || out->schedulerStatus != LBGuCSchedulerOK) {
+        if (out->jobStatus == LBGucMmioOK) out->jobStatus = LBGucMmioProtocol;
+        return;
+    }
+    out->jobStep = 2;
+
+    const auto *seqno = reinterpret_cast<const uint32_t *>(buffer + pphwsp + LB_LRC_SEQNO_OFFSET);
+    const uint64_t begin = clockThunk(this);
+    for (;;) {
+        out->jobSeqno = __atomic_load_n(seqno, __ATOMIC_ACQUIRE);
+        out->jobElapsedUs = static_cast<uint32_t>(clockThunk(this) - begin);
+        if (out->jobSeqno == LB_JOB_SEQNO) break;
+        if (out->jobElapsedUs >= LB_FIRST_SUBMIT_TIMEOUT_US) { out->jobStatus = LBGucMmioTimeout; return; }
+        if (!sleepThunk(this, 10)) { out->jobStatus = LBGucMmioIO; return; }
+    }
+    out->jobStep = 3;
+    out->jobStartSeqno = __atomic_load_n(reinterpret_cast<const uint32_t *>(
+        buffer + pphwsp + LB_LRC_START_SEQNO_OFFSET), __ATOMIC_ACQUIRE);
+    out->jobValue = __atomic_load_n(reinterpret_cast<const uint32_t *>(buffer + r.remap + LB_JOB_OFFSET),
+                                    __ATOMIC_ACQUIRE);
+    if (out->jobValue != LB_JOB_VALUE || out->jobStartSeqno != LB_JOB_SEQNO) {
+        out->jobStatus = LBGucMmioUnexpectedData;
+        return;
+    }
+    out->jobStep = 4;
+}
+
 void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase,
                                      LBGucBringup *out) {
     auto callbacks = io();
@@ -627,7 +696,7 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
     const uint32_t capacity = static_cast<uint32_t>(layout.imageBytes / 4);
     if (out->status == LBLrcOK) {
         for (uint64_t i = 0; i < layout.totalBytes; ++i) buffer[r.lrc + i] = 0;
-        for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.target + i] = buffer[r.remap + i] = 0;
+        for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.target + i] = buffer[r.remap + i] = buffer[r.batch + i] = 0;
         for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.hwsp + i] = 0;
         out->status = lb_lrc_skeleton(LBLrcRenderClass, LB_RENDER_RING_BASE, words, capacity,
                                       &out->skeletonDwords);
@@ -734,6 +803,9 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
         if (out->ppgttValue == LB_FIRST_PPGTT_VALUE) {
             out->ppgttResult = LBGucMmioOK;
             remapAndResubmit(buffer, r, &context, ringWords, words, out);
+            if (out->remapStep == 5)
+                runBatchJob(buffer, r, &context, ringWords, words,
+                            static_cast<uint32_t>(r.lrc + layout.pphwspOffset), out);
             return;
         }
         if (static_cast<uint32_t>(clockThunk(this) - begin) >= LB_FIRST_SUBMIT_TIMEOUT_US) {

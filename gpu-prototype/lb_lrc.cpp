@@ -294,6 +294,73 @@ extern "C" uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
     return LBLrcOK;
 }
 
+namespace {
+uint32_t pipe_control(uint32_t *dw, uint32_t i, uint32_t group0, uint32_t group1,
+                      uint32_t offset, uint32_t value) {
+    dw[i++] = LB_GFX_OP_PIPE_CONTROL6 | group0;
+    dw[i++] = group1;
+    dw[i++] = offset;
+    dw[i++] = 0;
+    dw[i++] = value;
+    dw[i++] = 0;
+    return i;
+}
+}  // namespace
+
+extern "C" uint32_t lb_ring_job_emit(const LBRingJob *job, uint32_t *out, uint32_t capacity,
+                                    uint32_t *dwords) {
+    if (!job || !out || !dwords || capacity < LB_RING_JOB_MAX_DWORDS ||
+        (job->engineClass != LBLrcRenderClass && job->engineClass != LBLrcComputeClass) ||
+        !job->pphwspGgtt || (job->pphwspGgtt & (LB_GPU_PAGE - 1)) || !job->seqno ||
+        (job->batchAddress & 3) || job->batchAddress >= LB_GPU_VA_LIMIT) return LBLrcInput;
+    const bool render = job->engineClass == LBLrcRenderClass;
+    const uint32_t mask = render ? 0 : LB_PC_3D_ENGINE_FLAGS;
+    uint32_t dw[LB_RING_JOB_MAX_DWORDS], i = 0;
+    // emit_copy_timestamp()
+    dw[i++] = LB_MI_STORE_REGISTER_MEM | LB_MI_SRM_USE_GGTT | LB_MI_SRM_ADD_CS_OFFSET;
+    dw[i++] = LB_RING_CTX_TIMESTAMP;
+    dw[i++] = job->pphwspGgtt + LB_LRC_CTX_JOB_TIMESTAMP_OFFSET;
+    dw[i++] = 0;
+    dw[i++] = LB_MI_ARB_CHECK | (1u << 8) | 1;  // preparser_disable(true)
+    // emit_pipe_invalidate()
+    uint32_t flags1 = LB_PC_CS_STALL | LB_PC_COMMAND_CACHE_INVALIDATE |
+        LB_PC_INSTRUCTION_CACHE_INVALIDATE | LB_PC_TEXTURE_CACHE_INVALIDATE |
+        LB_PC_VF_CACHE_INVALIDATE | LB_PC_CONST_CACHE_INVALIDATE |
+        LB_PC_STATE_CACHE_INVALIDATE | LB_PC_QW_WRITE | LB_PC_STORE_DATA_INDEX;
+    if (job->flushTlb) flags1 |= LB_PC_TLB_INVALIDATE;
+    flags1 &= ~mask;
+    const uint32_t flags0 = flags1 & LB_PC_VF_CACHE_INVALIDATE ? LB_PC0_L3_READ_ONLY_CACHE_INVALIDATE : 0;
+    i = pipe_control(dw, i, flags0, flags1, LB_LRC_PPHWSP_FLUSH_INVAL_SCRATCH, 0);
+    // Xe2 has no AuxCCS: no aux table invalidation.
+    dw[i++] = LB_MI_ARB_CHECK | (1u << 8);  // preparser_disable(false)
+    lb_mi_store_dword_ggtt(job->pphwspGgtt + LB_LRC_START_SEQNO_OFFSET, job->seqno, dw + i);
+    i += LB_MI_STORE_DWORD_DWORDS;
+    // emit_bb_start() with the PPGTT flag of a job on a VM.
+    dw[i++] = LB_MI_BATCH_BUFFER_START | LB_MI_BB_PPGTT | (3 - 2);
+    dw[i++] = uint32_t(job->batchAddress);
+    dw[i++] = uint32_t(job->batchAddress >> 32);
+    // emit_render_cache_flush(): Wa_14016712196 (12.55) and Wa_1409600907
+    // (12.00-12.50) do not apply to 20.04.
+    uint32_t flush = LB_PC_CS_STALL | LB_PC_TILE_CACHE_FLUSH | LB_PC_RENDER_TARGET_CACHE_FLUSH |
+                     LB_PC_DEPTH_CACHE_FLUSH | LB_PC_DC_FLUSH_ENABLE | LB_PC_FLUSH_ENABLE;
+    flush &= ~mask;
+    i = pipe_control(dw, i, LB_PC0_HDC_PIPELINE_FLUSH, flush, 0, 0);
+    // emit_pipe_imm_ggtt() of the seqno; LNL has a render engine.
+    i = pipe_control(dw, i, 0, LB_PC_CS_STALL | LB_PC_GLOBAL_GTT_IVB | LB_PC_QW_WRITE | LB_PC_FLUSH_ENABLE,
+                     job->pphwspGgtt + LB_LRC_SEQNO_OFFSET, job->seqno);
+    // emit_user_interrupt()
+    dw[i++] = LB_MI_USER_INTERRUPT;
+    dw[i++] = LB_MI_ARB_ON_OFF | LB_MI_ARB_ENABLE;
+    dw[i++] = LB_MI_ARB_CHECK;
+    // emit_pipe_control_to_ring_end(): render only, Wa_16020292621 below B0.
+    if (render && job->graphicsRevid < LB_GMD_REVID_B0)
+        i = pipe_control(dw, i, 0, LB_PC_LRI_POST_SYNC, job->mmioBase + LB_RING_NOPID, 0);
+    if (i & 1) dw[i++] = LB_MI_NOOP;  // xe_lrc_write_ring() pads to a qword
+    for (uint32_t k = 0; k < i; ++k) out[k] = dw[k];
+    *dwords = i;
+    return LBLrcOK;
+}
+
 extern "C" uint32_t lb_mi_store_dword_ppgtt(uint64_t gpuAddress, uint32_t value,
                                            uint32_t out[LB_MI_STORE_DWORD_DWORDS]) {
     if (!out || (gpuAddress & 3) || gpuAddress >= LB_GPU_VA_LIMIT) return LBLrcInput;

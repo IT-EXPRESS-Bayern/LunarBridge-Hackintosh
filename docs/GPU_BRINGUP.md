@@ -169,6 +169,20 @@ schreiben. `LBRemapStep`: 1 umgebunden, 2 invalidiert, 3 erneut eingereicht,
 Einreichung funktionieren; eine veraltete Übersetzung würde die alte Seite
 überschreiben (`LBRemapStaleValue`).
 
+Als dritte Einreichung läuft ein Job in genau der Form, die jede spätere
+Arbeit (auch Metal-Befehlspuffer) haben wird: eine Batch-Seite wird an
+`0x1_0000_1000` gebunden und enthält ein `MI_STORE_DATA_IMM` (`0x4c420005`
+an `0x1_0000_0400`, also in die umgebundene Seite) und `MI_BATCH_BUFFER_END`.
+Der Ring bekommt die Folge aus `__emit_job_gen12_render_compute()`
+(`xe_ring_ops.c`): Zeitstempel-Kopie, Preparser aus, `PIPE_CONTROL`-
+Invalidierung (mit TLB-Invalidierung nach dem Rebind), Preparser an,
+Start-Seqno, `MI_BATCH_BUFFER_START` über die PPGTT, Render-Cache-Flush,
+`PIPE_CONTROL` mit der Seqno ins PPHWSP, User-Interrupt und unterhalb von B0
+(GMD-Revid < 4) `Wa_16020292621`. Die CPU fragt die Seqno im PPHWSP ab wie
+der Linux-Fence. `LBJobStep`: 1 gebunden, 2 eingereicht, 3 Seqno gesehen,
+4 Batch-Wert und Start-Seqno stimmen. `LBBatchJobCompleted` heißt: ein
+Batch-Puffer aus dem eigenen Adressraum ist vollständig gelaufen.
+
 Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
 Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
 (Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/
@@ -213,7 +227,9 @@ vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
 `LBPPGTTRootEntry`, `LBPPGTTValue`, `LBPPGTTResult`, `LBPPGTTWriteObserved`,
 `LBRemapStep`, `LBRemapStatus`, `LBRemapValue`, `LBRemapStaleValue`, `LBRemapMarker`,
 `LBRemapElapsedUs`, `LBTLBInvalSeqno`, `LBTLBInvalExchange`, `LBResubmitExchange`,
-`LBTLBInvalidationVerified`,
+`LBTLBInvalidationVerified`, `LBGraphicsRevid`, `LBJobStep`, `LBJobStatus`, `LBJobSeqno`,
+`LBJobStartSeqno`, `LBJobValue`, `LBJobDwords`, `LBJobElapsedUs`, `LBJobExchange`,
+`LBBatchJobCompleted`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`

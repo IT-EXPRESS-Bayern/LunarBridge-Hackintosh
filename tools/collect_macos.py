@@ -73,7 +73,8 @@ def decode_properties(properties):
         properties['LBGuCCTExchangeDecoded'] = {
             name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
     for key in ('LBGuCReloadExchange', 'LBFirstRegisterExchange', 'LBFirstEnableExchange',
-                'LBFirstSubmitExchange', 'LBTLBInvalExchange', 'LBResubmitExchange'):
+                'LBFirstSubmitExchange', 'LBTLBInvalExchange', 'LBResubmitExchange',
+                'LBJobExchange'):
         raw = properties.get(key)
         if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
             properties[key + 'Decoded'] = {
@@ -127,6 +128,8 @@ def filtered_registry(nodes):
                    'LBRemapStep', 'LBRemapStatus', 'LBRemapValue', 'LBRemapStaleValue', 'LBRemapMarker',
                    'LBRemapElapsedUs', 'LBTLBInvalSeqno', 'LBTLBInvalExchange', 'LBResubmitExchange',
                    'LBTLBInvalidationVerified',
+                   'LBGraphicsRevid', 'LBJobStep', 'LBJobStatus', 'LBJobSeqno', 'LBJobStartSeqno', 'LBJobValue',
+                   'LBJobDwords', 'LBJobElapsedUs', 'LBJobExchange', 'LBBatchJobCompleted',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and

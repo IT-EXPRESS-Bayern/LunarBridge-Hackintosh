@@ -40,13 +40,14 @@ enum LBBringupStage : uint32_t {
 // status page; pdp: LB_FIRST_PPGTT_TABLES pages for the context's PPGTT tree
 // (page 0 is the level-4 root); target: the page the first commands write,
 // reached through the GGTT and, at LB_FIRST_PPGTT_VA, through the PPGTT.
-// remap: the page LB_FIRST_PPGTT_VA is moved to before the second submission.
-// tableDma, targetDma and remapDma are the DMA addresses of those pages.
+// remap: the page LB_FIRST_PPGTT_VA is moved to before the second submission;
+// batch: the batch buffer of the third. tableDma, targetDma, remapDma and
+// batchDma are the DMA addresses of those pages.
 constexpr uint32_t LB_FIRST_PPGTT_TABLES = LB_PPGTT_MIN_TABLES;
 constexpr uint64_t LB_FIRST_PPGTT_VA = 0x100000000ull;
 struct LBGucBuffers {
-    uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, remap, end;
-    uint64_t tableDma[LB_FIRST_PPGTT_TABLES], targetDma, remapDma;
+    uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, remap, batch, end, reserved;
+    uint64_t tableDma[LB_FIRST_PPGTT_TABLES], targetDma, remapDma, batchDma;
 };
 constexpr uint32_t LB_FIRST_SUBMIT_VALUE = 0x4c420001;  // 'LB', 1
 // The ring first copies LB_FIRST_COPY_DWORDS pattern dwords inside the target
@@ -66,6 +67,13 @@ constexpr uint32_t LB_FIRST_PPGTT_VALUE = 0x4c420002, LB_FIRST_PPGTT_OFFSET = 0x
 // untouched (no stale translation).
 constexpr uint32_t LB_REMAP_VALUE = 0x4c420003, LB_REMAP_MARKER = 0x4c420004;
 constexpr uint32_t LB_REMAP_MARKER_OFFSET = 4, LB_TLB_INVAL_SEQNO = 1;
+// Third submission, a job as xe_ring_ops emits it: the batch page is bound at
+// LB_JOB_BATCH_VA and stores LB_JOB_VALUE at LB_FIRST_PPGTT_VA +
+// LB_JOB_OFFSET (the remap page); the job writes seqno LB_JOB_SEQNO to the
+// PPHWSP. Job steps: 1 batch bound, 2 submitted, 3 seqno seen, 4 batch value
+// and start seqno match.
+constexpr uint64_t LB_JOB_BATCH_VA = LB_FIRST_PPGTT_VA + 0x1000;
+constexpr uint32_t LB_JOB_VALUE = 0x4c420005, LB_JOB_OFFSET = 0x400, LB_JOB_SEQNO = 1;
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
     uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
@@ -97,6 +105,11 @@ struct LBGucBringup {
     uint32_t remapStep, remapStatus, remapValue, staleValue;
     uint32_t remapMarker, tlbSeqno, remapElapsedUs, remapRingTail;
     LBGucCtExchange tlbExchange, resubmitExchange;
+    // Batch job: step, status, PPHWSP seqno and start seqno, the batch value,
+    // ring dwords, elapsed time and the GMD revid used for Wa_16020292621.
+    uint32_t jobStep, jobStatus, jobSeqno, jobStartSeqno;
+    uint32_t jobValue, jobDwords, jobElapsedUs, graphicsRevid;
+    LBGucCtExchange jobExchange;
 };
 
 class LBForceWakeAdapter {
@@ -116,6 +129,9 @@ class LBForceWakeAdapter {
     void submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase, LBGucBringup *out);
     void remapAndResubmit(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
                           uint32_t *ringWords, uint32_t *imageWords, LBGucBringup *out);
+    void runBatchJob(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
+                     uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out);
+    uint32_t _graphicsRevid = 0;
     LBGtTopology _topology{};
     uint32_t _topologyStatus = 1;
     void readTopology();
@@ -151,7 +167,8 @@ public:
     // reload; then one render context: register, enable, schedule one
     // MI_STORE_DATA_IMM and poll its result, then one store through a PPGTT
     // tree built for that context, a rebind with GuC TLB invalidation and a
-    // second submission through the moved address; release.
+    // second submission through the moved address, then one batch-buffer job
+    // as xe_ring_ops emits it; release.
     // Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
                     uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,
