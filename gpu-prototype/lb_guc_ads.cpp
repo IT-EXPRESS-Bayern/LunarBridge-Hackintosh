@@ -68,3 +68,17 @@ extern "C" uint32_t lb_guc_ads_param(uint32_t adsGgtt, uint32_t *param) {
     *param = value;
     return LBGucAdsOK;
 }
+
+extern "C" uint32_t lb_guc_log_param(uint32_t logGgtt, uint32_t *param) {
+    if (!param || (logGgtt & (kPage - 1))) return LBGucAdsInput;
+    if (uint64_t(logGgtt) + LB_GUC_LOG_BYTES > (uint64_t(1) << 32)) return LBGucAdsRange;
+    // 4 KiB units for crash, debug and capture: no ALLOC_UNITS flags.
+    *param = LB_GUC_LOG_VALID | LB_GUC_LOG_NOTIFY_ON_HALF_FULL |
+             ((LB_GUC_LOG_CRASH_BYTES / kPage - 1) << LB_GUC_LOG_CRASH_SHIFT) |
+             ((LB_GUC_LOG_DEBUG_BYTES / kPage - 1) << LB_GUC_LOG_DEBUG_SHIFT) |
+             ((LB_GUC_LOG_CAPTURE_BYTES / kPage - 1) << LB_GUC_LOG_CAPTURE_SHIFT) |
+             ((logGgtt >> 12) << LB_GUC_LOG_BUF_ADDR_SHIFT);
+    return LBGucAdsOK;
+}
+static_assert((LB_GUC_LOG_CRASH_BYTES / 4096 - 1) <= 0x3 && (LB_GUC_LOG_DEBUG_BYTES / 4096 - 1) <= 0xF &&
+              (LB_GUC_LOG_CAPTURE_BYTES / 4096 - 1) <= 0x3, "GuC log field widths");

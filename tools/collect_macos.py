@@ -35,11 +35,13 @@ def filtered_registry(nodes):
                    'LBEnableGuCLoad', 'LBGuCBringupStage', 'LBGuCBringupStatus', 'LBGuCLoaded',
                    'LBGuCState', 'LBGuCBootrom', 'LBGuCUkernel', 'LBGuCAuth', 'LBGuCFailedStep',
                    'LBGuCWopcmSize', 'LBGGTTPtesWritten', 'LBGGTTOccupiedPTE',
-                   'LBGuCResourcesQuarantined',
+                   'LBGuCResourcesQuarantined', 'LBGuCADSAddress', 'LBGuCDoorbellsPopulated',
+                   'LBGuCLogAddress', 'LBGuCLogState',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
-        properties = {key: value for key, value in nodes.items() if key in allowed and
-                      isinstance(value, (bool, int, str))}
+        properties = {key: value.hex() if isinstance(value, bytes) else value
+                      for key, value in nodes.items() if key in allowed and
+                      isinstance(value, (bool, int, str, bytes))}
         if properties: result.append(properties)
         result.extend(filtered_registry(nodes.get('IORegistryEntryChildren', [])))
     return result

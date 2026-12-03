@@ -126,9 +126,10 @@ PORT_COVERAGE = {
     'forcewake': (('gpu-prototype/lb_forcewake.cpp', 'native/LBForceWakeAdapter.cpp'),
                   'the handshake stays behind the opt-in probe and is unqualified'),
     'guc': (('gpu-prototype/lb_guc_transport.cpp', 'gpu-prototype/lb_guc_scheduler.cpp',
-             'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp'),
-            'the load plan has a forcewake-gated executor over register callbacks; no kext '
-            'path calls it on hardware and no firmware has authenticated'),
+             'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp',
+             'gpu-prototype/lb_guc_ads.cpp'),
+            'the opt-in kext bring-up binds image, minimal ADS and log buffer and runs the '
+            'load executor; no target run has reported it and no firmware has authenticated'),
     'userclient': (('native/LunarBridgeDriver.cpp', 'gpu-prototype/lb_arc_interface.cpp',
                     'tools/abi_dispatch.py', 'tools/abi_callsite.py'),
                    'our own selector table satisfies the published validation contract; the '
@@ -744,9 +745,8 @@ def findings(record: dict) -> list[dict]:
             {'coverage': coverage,
              'guc_firmware_version': (extract['facts'].get('guc', {})
                                       .get('lunarlake_guc_version', {}).get('value'))},
-            'order: a target run with --guc-load for the first PAT, GGTT and GuC status '
-            'readback, then ADS, log and CT buffers as GuC boot parameters, then CT '
-            'registration')
+            'order: a target run with --guc-load for the first PAT, GGTT, GuC status and '
+            'log-state readback, then CT buffer registration, then hwconfig and the full ADS')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):

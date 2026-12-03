@@ -344,6 +344,16 @@
       "path": "linux-v6.17/drivers/gpu/drm/xe/abi/guc_capture_abi.h",
       "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/abi/guc_capture_abi.h",
       "sha256": "c73c4693d59209f284d6e4a61fab9f602a7d3f9c08ee6ea49a645fc86cc0f95d"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_guc_log.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_guc_log.h",
+      "sha256": "5399042ced984b224f5b6b670bd02f1a4a7386b56c28b05b505564957ff0758b"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_guc_log.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_guc_log.c",
+      "sha256": "1e28bed2e67d767d2914f7d2e1e73e1beb851088bafc974223534682cc6f2bfc"
     }
   ]
 }

@@ -42,9 +42,11 @@ sources at the same pin: xe_pat.c (PAT entry encoding, table, register offsets
 and programming order, Copyright 2023 Intel), xe_gt_mcr.c (STEER_SEMAPHORE lock
 and MCR steering for the PAT executor, Copyright 2022 Intel), xe_guc_ads.c
 with xe_guc_fwif.h and abi/guc_capture_abi.h (ADS layout and minimal
-population for lb_guc_ads.cpp, Copyright 2022-2024 Intel), xe_lrc.c with
-regs/xe_lrc_layout.h and regs/xe_engine_regs.h (context allocation layout,
-image dword offsets, ring and context-control encodings, descriptor bits,
+population for lb_guc_ads.cpp, Copyright 2022-2024 Intel), xe_guc_log.c/.h
+with xe_guc.c (log buffer layout and LOG_PARAMS encoding, Copyright 2022
+Intel), xe_lrc.c with regs/xe_lrc_layout.h and regs/xe_engine_regs.h
+(context allocation layout, image dword offsets, ring and context-control
+encodings, descriptor bits,
 Copyright 2021-2024 Intel), instructions/xe_mi_commands.h and
 instructions/xe_instr_defs.h (the arbitration instruction), regs/xe_gtt_defs.h
 with xe_vm.c (page-directory encoding) and xe_pci.c (the Xe2 feature set).

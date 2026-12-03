@@ -49,8 +49,15 @@ Ablauf in genau einer Sitzung unter dem gehaltenen Haupt-GT-Wake:
 6. Forcewake immer freigeben, Mapping schließen.
 
 Von den 14 Bootparametern sind wie in `guc_init_params()` für den ersten Lauf
-`DEBUG = GUC_LOG_DISABLED`, `DEVID = 0x64a0 << 16 | Revision` und `ADS`
-gesetzt; `LOG_PARAMS`, `FEATURE` und `WA` bleiben null. Die ADS liegt im selben
+`LOG_PARAMS`, `DEBUG = GUC_LOG_DISABLED`, `DEVID = 0x64a0 << 16 | Revision`
+und `ADS` gesetzt; `FEATURE` und `WA` bleiben wie in Linux null. Der Logpuffer
+folgt seitenweise ausgerichtet hinter der ADS (`lb_guc_log_param`): eine Seite
+Zustandsköpfe, Crash 8 KiB und Debug 64 KiB wie im Nicht-Debug-Linux, Capture
+abweichend 4 KiB statt 1 MiB (die minimale ADS meldet keine Capture-Listen, und
+der gesamte Bring-up-Puffer ist auf 1 MiB begrenzt), also `LOG_PARAMS =
+logGgtt | 0x3d3`. Nach dem Lauf stehen die drei 32-Byte-Zustandsköpfe (Crash,
+Debug, Capture) als `LBGuCLogState` im Bericht, solange der Puffer in
+Quarantäne gehalten wird. Die ADS liegt im selben
 DMA-Puffer direkt hinter dem Image (nächste Seite) und wird wie
 `xe_guc_ads_populate_minimal()` gefüllt (`lb_guc_ads.*`): Scheduler-Policies
 (`dpc_promote_time` 500000 µs, 15 Work-Items, gültig), Mapping-Tabelle komplett
@@ -68,7 +75,8 @@ Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
 3 Identität, 4 Wake, 5 PAT, 6 GGTT, 7 Ladeplan, 8 Laden, 9 Freigabe,
 10 fertig), `LBGuCBringupStatus`, `LBGuCLoaded`, `LBGuCState`, `LBGuCBootrom`,
 `LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
-`LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`.
+`LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`, `LBGuCADSAddress`,
+`LBGuCDoorbellsPopulated`, `LBGuCLogAddress`, `LBGuCLogState`.
 
 Die tatsächlichen GMD-Werte müssen Grafik-IP `2004` und Media-IP `2000` ergeben. Ein **tatsächlich gelesener** Media-GMD-Wert null gilt als fused-off. Ein ausgefallener Media-Read wird niemals als null ausgegeben. Unerwartete IPs und All-ones-MMIO werden abgewiesen.
 

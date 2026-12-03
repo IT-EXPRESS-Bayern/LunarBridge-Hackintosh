@@ -49,6 +49,24 @@ constexpr uint32_t LB_GUC_DIST_DBS_POPULATED = 0xd08;
 constexpr uint32_t LB_GUC_ADS_ADDR_SHIFT = 1;
 constexpr uint32_t LB_GUC_ADS_ADDR_MASK = 0xFFFFFu << LB_GUC_ADS_ADDR_SHIFT;
 
+// GuC log buffer (xe_guc_log.c guc_log_size and xe_guc.c
+// guc_ctl_log_params_flags): a 4 KiB page of state headers, then crash, debug
+// and capture sections. Crash and debug keep the non-debug Linux sizes (8 KiB,
+// 64 KiB, in 4 KiB units). Capture is one 4 KiB unit instead of 1 MiB: the
+// minimal ADS registers no capture lists, and the whole bring-up buffer is
+// bounded to LB_VM_MAX_BUFFER.
+constexpr uint32_t LB_GUC_LOG_HEADER_BYTES = 4096;
+constexpr uint32_t LB_GUC_LOG_CRASH_BYTES = 8 * 1024;
+constexpr uint32_t LB_GUC_LOG_DEBUG_BYTES = 64 * 1024;
+constexpr uint32_t LB_GUC_LOG_CAPTURE_BYTES = 4 * 1024;
+constexpr uint32_t LB_GUC_LOG_BYTES = LB_GUC_LOG_HEADER_BYTES + LB_GUC_LOG_CRASH_BYTES +
+                                      LB_GUC_LOG_DEBUG_BYTES + LB_GUC_LOG_CAPTURE_BYTES;
+// Three 32-byte guc_log_buffer_state headers (crash, debug, capture).
+constexpr uint32_t LB_GUC_LOG_STATE_BYTES = 96;
+constexpr uint32_t LB_GUC_LOG_VALID = 1u << 0, LB_GUC_LOG_NOTIFY_ON_HALF_FULL = 1u << 1;
+constexpr uint32_t LB_GUC_LOG_CRASH_SHIFT = 4, LB_GUC_LOG_DEBUG_SHIFT = 6;
+constexpr uint32_t LB_GUC_LOG_CAPTURE_SHIFT = 10, LB_GUC_LOG_BUF_ADDR_SHIFT = 12;
+
 enum LBGucAdsResult : uint32_t {
     LBGucAdsOK = 0, LBGucAdsInput = 1, LBGucAdsRange = 2, LBGucAdsAlignment = 3
 };
@@ -70,4 +88,6 @@ LNL_API uint32_t lb_guc_ads_populate_minimal(const LBGucAdsLayout *layout, uint8
                                             uint32_t distDbsPopulated);
 // GUC_CTL_ADS for a page-aligned ADS GGTT address.
 LNL_API uint32_t lb_guc_ads_param(uint32_t adsGgtt, uint32_t *param);
+// GUC_CTL_LOG_PARAMS for a page-aligned log buffer of LB_GUC_LOG_BYTES.
+LNL_API uint32_t lb_guc_log_param(uint32_t logGgtt, uint32_t *param);
 }

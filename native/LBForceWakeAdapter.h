@@ -27,7 +27,7 @@ enum LBBringupStage : uint32_t {
 };
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
-    uint32_t adsGgtt, doorbellsPopulated, reserved[2];
+    uint32_t adsGgtt, doorbellsPopulated, logGgtt, reserved;
     LBGgttRun ggtt;
     LBGucLoadRun load;
 };
@@ -68,10 +68,10 @@ public:
                 bool programPat = false);
     uint32_t reset();
     // One session after sample(): wake, PAT, GGTT bind of the mapped buffer
-    // (firmware image, then the ADS at adsOffset), minimal ADS, GuC load,
-    // release. Binding and plan scratch live on the heap.
+    // (firmware image, the ADS at adsOffset, the zeroed log at logOffset),
+    // minimal ADS, GuC load, release. Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
-                    uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset,
+                    uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset, uint32_t logOffset,
                     const LBGucAdsLayout *ads, LBGucLoadPlan *scratch, LBGucBringup *out);
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }

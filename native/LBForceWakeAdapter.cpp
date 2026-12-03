@@ -256,7 +256,7 @@ bool LBForceWakeAdapter::open(IOPCIDevice *pci, IOService *owner, uint64_t minim
 
 void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LBGgttBinding *binding,
                                     uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset,
-                                    const LBGucAdsLayout *ads, LBGucLoadPlan *scratch,
+                                    uint32_t logOffset, const LBGucAdsLayout *ads, LBGucLoadPlan *scratch,
                                     LBGucBringup *out) {
     if (!out) return;
     *out = {};
@@ -307,9 +307,10 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             input.abi = LB_GUC_LOAD_ABI;
             input.structBytes = sizeof(input);
             input.graphicsVerX100 = graphics.version_x100;
-            // DEBUG, DEVID and ADS; the log buffer, FEATURE and WA come later.
+            // LOG_PARAMS, DEBUG, DEVID and ADS; FEATURE and WA stay 0 as in Linux.
             const uint32_t revision = pci->configRead32(kIOPCIConfigRevisionID) & 0xff;
             out->adsGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + adsOffset);
+            out->logGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + logOffset);
             // Minimal ADS as before the hwconfig load; the doorbell count is read now.
             if (lb_guc_load_params_minimal(current.device, revision, input.params,
                                            LB_GUC_CTL_MAX_DWORDS) != LBGucLoadOK ||
@@ -317,6 +318,7 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
                 lb_guc_ads_populate_minimal(ads, buffer + adsOffset, ads->totalBytes,
                                             out->adsGgtt, out->doorbellsPopulated) != LBGucAdsOK ||
                 lb_guc_ads_param(out->adsGgtt, &input.params[LB_GUC_CTL_ADS]) != LBGucAdsOK ||
+                lb_guc_log_param(out->logGgtt, &input.params[LB_GUC_CTL_LOG_PARAMS]) != LBGucAdsOK ||
                 !read32(LB_GUC_WOPCM_SIZE, &input.wopcmSizeRegister) ||
                 !read32(LB_GUC_DMA_WOPCM_OFFSET, &input.wopcmOffsetRegister)) {
                 out->status = LBGucLoadIO;

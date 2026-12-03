@@ -214,7 +214,8 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _bringup = {};
     _bringup.stage = LBBringupOpen;
     auto pci = OSDynamicCast(IOPCIDevice, getProvider());
-    // One buffer: the image, then the minimal ADS sized by the CSS private data.
+    // One buffer: the image, the minimal ADS sized by the CSS private data, then
+    // the zeroed GuC log, each page-aligned.
     LBGuCFirmwareLayout css{};
     LBGucAdsLayout ads{};
     if (lb_guc_parse_css(static_cast<const uint8_t *>(firmware), bytes, &css) != LBFirmwareOK ||
@@ -222,7 +223,8 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
         _bringup.stage = LBBringupLoadPlan; _bringup.status = kIOReturnBadArgument; return;
     }
     const uint64_t adsOffset = (uint64_t(bytes) + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
-    const uint64_t rounded = adsOffset + ads.totalBytes;
+    const uint64_t logOffset = (adsOffset + ads.totalBytes + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
+    const uint64_t rounded = logOffset + LB_GUC_LOG_BYTES;
     if (!pci || _gucImage || rounded > LB_VM_MAX_BUFFER) { _bringup.status = kIOReturnBadArgument; return; }
     _gucImage = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, rounded, LB_GPU_PAGE);
     _gucBinding = static_cast<LBGgttBinding *>(IOMalloc(sizeof(LBGgttBinding)));
@@ -244,12 +246,12 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     IOLockLock(_hardwareLock);
     if (_forcewake.drained())
         _forcewake.bringUpGuc(pci, this, _gucBinding, image, bytes, static_cast<uint32_t>(adsOffset),
-                              &ads, _gucPlan, &_bringup);
+                              static_cast<uint32_t>(logOffset), &ads, _gucPlan, &_bringup);
     else
         _bringup.status = kIOReturnBusy;
     IOLockUnlock(_hardwareLock);
     // Any written PTE may still be cached or used by the GuC: keep everything.
-    if (_bringup.ggtt.ptesWritten) _gucQuarantined = true;
+    if (_bringup.ggtt.ptesWritten) { _gucQuarantined = true; _gucLogOffset = static_cast<uint32_t>(logOffset); }
     else freeGucResources();
     IOLog("[LunarBridge] GuC bring-up stage=%u status=0x%08x guc=0x%08x ptes=%u\n",
           _bringup.stage, _bringup.status, _bringup.load.status.state, _bringup.ggtt.ptesWritten);
@@ -286,6 +288,13 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCADSAddress", _bringup.adsGgtt, 32);
     setProperty("LBGuCDoorbellsPopulated", _bringup.doorbellsPopulated, 32);
     setProperty("LBGuCResourcesQuarantined", _gucQuarantined);
+    setProperty("LBGuCLogAddress", _bringup.logGgtt, 32);
+    // Crash, debug and capture state headers as the GuC left them; only the
+    // quarantined buffer can still hold them.
+    if (_gucQuarantined && _gucImage && _gucLogOffset) {
+        auto bytes = static_cast<uint8_t *>(_gucImage->getBytesNoCopy());
+        setProperty("LBGuCLogState", bytes + _gucLogOffset, LB_GUC_LOG_STATE_BYTES);
+    }
 }
 
 void LunarBridgePCI::stop(IOService *provider) {
