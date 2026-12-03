@@ -40,12 +40,13 @@ enum LBBringupStage : uint32_t {
 // status page; pdp: LB_FIRST_PPGTT_TABLES pages for the context's PPGTT tree
 // (page 0 is the level-4 root); target: the page the first commands write,
 // reached through the GGTT and, at LB_FIRST_PPGTT_VA, through the PPGTT.
-// tableDma and targetDma are the DMA addresses of those pages.
+// remap: the page LB_FIRST_PPGTT_VA is moved to before the second submission.
+// tableDma, targetDma and remapDma are the DMA addresses of those pages.
 constexpr uint32_t LB_FIRST_PPGTT_TABLES = LB_PPGTT_MIN_TABLES;
 constexpr uint64_t LB_FIRST_PPGTT_VA = 0x100000000ull;
 struct LBGucBuffers {
-    uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, end, reserved;
-    uint64_t tableDma[LB_FIRST_PPGTT_TABLES], targetDma;
+    uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, remap, end;
+    uint64_t tableDma[LB_FIRST_PPGTT_TABLES], targetDma, remapDma;
 };
 constexpr uint32_t LB_FIRST_SUBMIT_VALUE = 0x4c420001;  // 'LB', 1
 // The ring first copies LB_FIRST_COPY_DWORDS pattern dwords inside the target
@@ -57,6 +58,14 @@ constexpr uint32_t LB_FIRST_CONTEXT_ID = 1;
 // After the GGTT marker the ring stores this through the context's PPGTT at
 // LB_FIRST_PPGTT_VA + LB_FIRST_PPGTT_OFFSET: the first GPU page-table walk.
 constexpr uint32_t LB_FIRST_PPGTT_VALUE = 0x4c420002, LB_FIRST_PPGTT_OFFSET = 0x300;
+// Then the leaf moves to the remap page, the GuC invalidates every TLB
+// (TLB_INVALIDATION, FULL, heavy, with cache flush, awaited through its DONE
+// event) and a second SCHED_CONTEXT runs a store through the same address and
+// a GGTT marker at target + 4. Remap steps: 1 rebound, 2 invalidated,
+// 3 resubmitted, 4 marker seen, 5 value in the remap page and the old page
+// untouched (no stale translation).
+constexpr uint32_t LB_REMAP_VALUE = 0x4c420003, LB_REMAP_MARKER = 0x4c420004;
+constexpr uint32_t LB_REMAP_MARKER_OFFSET = 4, LB_TLB_INVAL_SEQNO = 1;
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
     uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
@@ -84,6 +93,10 @@ struct LBGucBringup {
     // its result (LBGucMmioResult), tables used and the root entry.
     uint32_t ppgttStatus, ppgttValue, ppgttResult, ppgttTables;
     uint64_t ppgttRootEntry;
+    // Rebind, GuC TLB invalidation and second submission.
+    uint32_t remapStep, remapStatus, remapValue, staleValue;
+    uint32_t remapMarker, tlbSeqno, remapElapsedUs, remapRingTail;
+    LBGucCtExchange tlbExchange, resubmitExchange;
 };
 
 class LBForceWakeAdapter {
@@ -101,6 +114,8 @@ class LBForceWakeAdapter {
     LBEngineWrite _engineWrites[LB_ENGINE_ENABLE_WRITES]{};
     LBPpgttTree _ppgtt{};
     void submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase, LBGucBringup *out);
+    void remapAndResubmit(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
+                          uint32_t *ringWords, uint32_t *imageWords, LBGucBringup *out);
     LBGtTopology _topology{};
     uint32_t _topologyStatus = 1;
     void readTopology();
@@ -135,7 +150,8 @@ public:
     // reload, CT registration and round trip again; RCS0 enable before the
     // reload; then one render context: register, enable, schedule one
     // MI_STORE_DATA_IMM and poll its result, then one store through a PPGTT
-    // tree built for that context; release.
+    // tree built for that context, a rebind with GuC TLB invalidation and a
+    // second submission through the moved address; release.
     // Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
                     uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,

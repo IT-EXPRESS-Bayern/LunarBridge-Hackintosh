@@ -205,6 +205,35 @@ extern "C" uint32_t lb_ppgtt_bind(LBPpgttTree *tree, uint64_t *tables, uint64_t 
     return LBVmOK;
 }
 
+extern "C" uint32_t lb_ppgtt_unbind(LBPpgttTree *tree, uint64_t *tables, uint64_t tableBytes,
+                                    uint64_t gpuAddress, uint32_t count) {
+    const uint32_t status = check_tree(tree, tables, tableBytes);
+    if (status) return status;
+    if (!count || count > LB_PPGTT_MAX_BIND_PAGES) return LBVmInput;
+    if (gpuAddress & (LB_GPU_PAGE - 1)) return LBVmAlignment;
+    const uint64_t bytes = uint64_t(count) * LB_GPU_PAGE;
+    if (gpuAddress >= LB_GPU_VA_LIMIT || bytes > LB_GPU_VA_LIMIT - gpuAddress) return LBVmRange;
+    if (count > tree->leafCount) return LBPpgttNotMapped;
+    // Two passes: find every leaf first, clear only when all are present.
+    for (uint32_t pass = 0; pass < 2; ++pass) {
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint64_t va = gpuAddress + uint64_t(i) * LB_GPU_PAGE;
+            uint32_t current = 0;
+            for (uint32_t level = LB_PPGTT_ROOT_LEVEL; level > 0; --level) {
+                const uint64_t entry = table(tables, current)[slot(va, level)];
+                const int child = entry ? child_of(tree, entry, level) : -1;
+                if (child < 0) return entry ? uint32_t(LBVmCorrupt) : uint32_t(LBPpgttNotMapped);
+                current = uint32_t(child);
+            }
+            uint64_t &leaf = table(tables, current)[slot(va, 0)];
+            if (!(leaf & 1)) return LBPpgttNotMapped;
+            if (pass) leaf = 0;
+        }
+    }
+    tree->leafCount -= count;
+    return LBVmOK;
+}
+
 extern "C" uint32_t lb_ppgtt_translate(const LBPpgttTree *tree, const uint64_t *tables,
                                        uint64_t tableBytes, uint64_t gpuAddress,
                                        uint64_t *leafEntry, uint64_t *dmaAddress) {

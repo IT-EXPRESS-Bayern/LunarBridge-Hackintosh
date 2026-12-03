@@ -155,6 +155,20 @@ Treiber geschriebenen Seitentabellen durchlaufen. Ein Fehler dort lässt das
 GGTT-Ergebnis (Stufe 10) unberührt; `LBPPGTTResult` ist dann 4 (Timeout) oder
 5 (nicht erreicht), `LBPPGTTStatus` der Baustatus (`LBVmResult`).
 
+Danach folgt der erste Speicherverwaltungs-Zyklus wie bei einem `xe_vm`-Rebind:
+`lb_ppgtt_unbind` löscht das Blatt, ein neues Blatt zeigt auf eine zweite
+Seite (`remap`), und die GuC bekommt `TLB_INVALIDATION` (Aktion `0x7000`,
+`FULL`, Heavy-Modus, Cache-Flush, Seqno 1) als Fast Request; der Treiber
+wartet auf das Ereignis `TLB_INVALIDATION_DONE` (`0x7001`) mit derselben
+Seqno. Dann rückt nur das Tail-Dword im Kontextabbild hinter zwei weitere
+Befehle, und ein zweites `SCHED_CONTEXT` lässt die GPU `0x4c420003` über
+dieselbe virtuelle Adresse und `0x4c420004` als GGTT-Markierung an Ziel + 4
+schreiben. `LBRemapStep`: 1 umgebunden, 2 invalidiert, 3 erneut eingereicht,
+4 Markierung gesehen, 5 Wert in der neuen Seite und alte Seite unverändert.
+`LBTLBInvalidationVerified` heißt: Umbinden, TLB-Invalidierung und erneute
+Einreichung funktionieren; eine veraltete Übersetzung würde die alte Seite
+überschreiben (`LBRemapStaleValue`).
+
 Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
 Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
 (Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/
@@ -197,6 +211,9 @@ vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
 `LBFirstSubmitExchange`, `LBFirstTargetValue`, `LBFirstSubmitElapsedUs`,
 `LBFirstCopiedWords`, `LBGPUCommandExecuted`, `LBPPGTTStatus`, `LBPPGTTTables`,
 `LBPPGTTRootEntry`, `LBPPGTTValue`, `LBPPGTTResult`, `LBPPGTTWriteObserved`,
+`LBRemapStep`, `LBRemapStatus`, `LBRemapValue`, `LBRemapStaleValue`, `LBRemapMarker`,
+`LBRemapElapsedUs`, `LBTLBInvalSeqno`, `LBTLBInvalExchange`, `LBResubmitExchange`,
+`LBTLBInvalidationVerified`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`

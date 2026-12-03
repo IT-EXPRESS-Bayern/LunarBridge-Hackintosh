@@ -308,9 +308,11 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
         r.hwconfig + LB_GUC_HWCONFIG_BYTES > r.ct || r.ct + LB_CT_BYTES > r.lrc ||
         ((r.lrc | r.hwsp | r.pdp | r.target) & (LB_GPU_PAGE - 1)) || r.hwsp < r.lrc ||
         r.pdp < r.hwsp + LB_GPU_PAGE || r.target < r.pdp + LB_FIRST_PPGTT_TABLES * LB_GPU_PAGE ||
-        r.target + LB_GPU_PAGE > r.end || r.end > binding->plan.bytes) return;
-    for (uint32_t i = 0; i <= LB_FIRST_PPGTT_TABLES; ++i) {
-        const uint64_t dma = i < LB_FIRST_PPGTT_TABLES ? r.tableDma[i] : r.targetDma;
+        (r.remap & (LB_GPU_PAGE - 1)) || r.remap < r.target + LB_GPU_PAGE ||
+        r.remap + LB_GPU_PAGE > r.end || r.end > binding->plan.bytes) return;
+    for (uint32_t i = 0; i < LB_FIRST_PPGTT_TABLES + 2; ++i) {
+        const uint64_t dma = i < LB_FIRST_PPGTT_TABLES ? r.tableDma[i]
+                           : i == LB_FIRST_PPGTT_TABLES ? r.targetDma : r.remapDma;
         if (!dma || (dma & (LB_GPU_PAGE - 1)) || dma >= LB_GPU_DMA_LIMIT) return;
     }
     const void *firmware = buffer;
@@ -500,6 +502,91 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
 // register_exec_queue, enable_scheduling, submit_exec_queue): the ring holds
 // arbitration enable and one MI_STORE_DATA_IMM to the target page, which the
 // CPU then polls. A matching value is the first evidence of executed GPU work.
+// xe_vm rebind of LB_FIRST_PPGTT_VA to the remap page, the GuC TLB
+// invalidation xe_pt issues after it, then submit_exec_queue() again: the
+// ring tail in the context image moves past two more stores and the GuC gets
+// another SCHED_CONTEXT. The context ran once, so only the tail dword of its
+// image is written; the saved head stays where the hardware left it.
+void LBForceWakeAdapter::remapAndResubmit(uint8_t *buffer, const LBGucBuffers &r,
+                                          LBGuCSchedulerContext *context, uint32_t *ringWords,
+                                          uint32_t *imageWords, LBGucBringup *out) {
+    auto callbacks = io();
+    auto *tables = reinterpret_cast<uint64_t *>(buffer + r.pdp);
+    const uint64_t tableBytes = uint64_t(LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE;
+    uint64_t leaf = 0, resolved = 0, dma = 0;
+    out->remapStatus = lb_ppgtt_unbind(&_ppgtt, tables, tableBytes, LB_FIRST_PPGTT_VA, 1);
+    if (out->remapStatus == LBVmOK)
+        out->remapStatus = lb_xe2_page_entry(LBPpgtt4K, r.remapDma, LB_PAT_INDEX_WB, 1, &leaf);
+    if (out->remapStatus == LBVmOK)
+        out->remapStatus = lb_ppgtt_bind(&_ppgtt, tables, tableBytes, LB_FIRST_PPGTT_VA, &leaf, 1);
+    if (out->remapStatus == LBVmOK)
+        out->remapStatus = lb_ppgtt_translate(&_ppgtt, tables, tableBytes,
+                                              LB_FIRST_PPGTT_VA + LB_FIRST_PPGTT_OFFSET, &resolved, &dma);
+    if (out->remapStatus == LBVmOK && dma != r.remapDma + LB_FIRST_PPGTT_OFFSET) out->remapStatus = LBVmCorrupt;
+    if (out->remapStatus != LBVmOK) return;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    out->remapStep = 1;
+
+    LBCtMessage message{}, reply{};
+    uint8_t *ct = buffer + r.ct;
+    out->remapStatus = lb_guc_tlb_inval_full(LB_TLB_INVAL_SEQNO, &message);
+    if (out->remapStatus == LBGucMmioOK)
+        out->remapStatus = lb_guc_ct_post(&_wake, &callbacks, ct, LB_CT_BYTES, &message,
+                                          LB_GUC_ACTION_TLB_INVALIDATION_DONE, LB_GUC_CT_REPLY_US,
+                                          &out->tlbExchange, sizeof(out->tlbExchange), &reply);
+    out->tlbSeqno = reply.count > 1 ? reply.data[1] : 0;
+    if (out->remapStatus == LBGucMmioOK && out->tlbSeqno != LB_TLB_INVAL_SEQNO)
+        out->remapStatus = LBGucMmioUnexpectedData;
+    if (out->remapStatus != LBGucMmioOK) return;
+    out->remapStep = 2;
+
+    uint32_t dwords = out->ringTail / 4;
+    out->remapStatus = lb_mi_store_dword_ppgtt(LB_FIRST_PPGTT_VA + LB_FIRST_PPGTT_OFFSET, LB_REMAP_VALUE,
+                                               ringWords + dwords);
+    dwords += LB_MI_STORE_DWORD_DWORDS;
+    if (out->remapStatus == LBLrcOK)
+        out->remapStatus = lb_mi_store_dword_ggtt(out->targetGgtt + LB_REMAP_MARKER_OFFSET, LB_REMAP_MARKER,
+                                                  ringWords + dwords);
+    dwords += LB_MI_STORE_DWORD_DWORDS;
+    if (out->remapStatus != LBLrcOK) return;
+    out->remapRingTail = dwords * 4;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    imageWords[LB_CTX_RING_TAIL] = out->remapRingTail;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    LBGuCSchedulerPacket packet{};
+    out->schedulerStatus = lb_guc_scheduler_encode(context, 1, 1, LBGuCSubmit, nullptr, 0x8005, &packet);
+    out->remapStatus = out->schedulerStatus == LBGuCSchedulerOK
+        ? lb_guc_ct_post(&_wake, &callbacks, ct, LB_CT_BYTES, &packet.message, 0, LB_GUC_CT_REPLY_US,
+                         &out->resubmitExchange, sizeof(out->resubmitExchange), &reply)
+        : static_cast<uint32_t>(LBGucMmioProtocol);
+    if (out->remapStatus == LBGucMmioOK) out->schedulerStatus = lb_guc_scheduler_commit(context, 1, 1, &packet);
+    if (out->remapStatus != LBGucMmioOK || out->schedulerStatus != LBGuCSchedulerOK) {
+        if (out->remapStatus == LBGucMmioOK) out->remapStatus = LBGucMmioProtocol;
+        return;
+    }
+    out->remapStep = 3;
+
+    const auto *marker = reinterpret_cast<const uint32_t *>(buffer + r.target + LB_REMAP_MARKER_OFFSET);
+    const uint64_t begin = clockThunk(this);
+    for (;;) {
+        out->remapMarker = __atomic_load_n(marker, __ATOMIC_ACQUIRE);
+        out->remapElapsedUs = static_cast<uint32_t>(clockThunk(this) - begin);
+        if (out->remapMarker == LB_REMAP_MARKER) break;
+        if (out->remapElapsedUs >= LB_FIRST_SUBMIT_TIMEOUT_US) { out->remapStatus = LBGucMmioTimeout; return; }
+        if (!sleepThunk(this, 10)) { out->remapStatus = LBGucMmioIO; return; }
+    }
+    out->remapStep = 4;
+    out->remapValue = __atomic_load_n(reinterpret_cast<const uint32_t *>(buffer + r.remap + LB_FIRST_PPGTT_OFFSET),
+                                      __ATOMIC_ACQUIRE);
+    out->staleValue = __atomic_load_n(reinterpret_cast<const uint32_t *>(buffer + r.target + LB_FIRST_PPGTT_OFFSET),
+                                      __ATOMIC_ACQUIRE);
+    if (out->remapValue != LB_REMAP_VALUE || out->staleValue != LB_FIRST_PPGTT_VALUE) {
+        out->remapStatus = LBGucMmioUnexpectedData;
+        return;
+    }
+    out->remapStep = 5;
+}
+
 void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase,
                                      LBGucBringup *out) {
     auto callbacks = io();
@@ -540,7 +627,7 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
     const uint32_t capacity = static_cast<uint32_t>(layout.imageBytes / 4);
     if (out->status == LBLrcOK) {
         for (uint64_t i = 0; i < layout.totalBytes; ++i) buffer[r.lrc + i] = 0;
-        for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.target + i] = 0;
+        for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.target + i] = buffer[r.remap + i] = 0;
         for (uint32_t i = 0; i < LB_GPU_PAGE; ++i) buffer[r.hwsp + i] = 0;
         out->status = lb_lrc_skeleton(LBLrcRenderClass, LB_RENDER_RING_BASE, words, capacity,
                                       &out->skeletonDwords);
@@ -644,7 +731,11 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
     const auto *walked = reinterpret_cast<const uint32_t *>(buffer + r.target + LB_FIRST_PPGTT_OFFSET);
     for (;;) {
         out->ppgttValue = __atomic_load_n(walked, __ATOMIC_ACQUIRE);
-        if (out->ppgttValue == LB_FIRST_PPGTT_VALUE) { out->ppgttResult = LBGucMmioOK; return; }
+        if (out->ppgttValue == LB_FIRST_PPGTT_VALUE) {
+            out->ppgttResult = LBGucMmioOK;
+            remapAndResubmit(buffer, r, &context, ringWords, words, out);
+            return;
+        }
         if (static_cast<uint32_t>(clockThunk(this) - begin) >= LB_FIRST_SUBMIT_TIMEOUT_US) {
             out->ppgttResult = LBGucMmioTimeout; return;
         }

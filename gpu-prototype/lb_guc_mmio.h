@@ -28,6 +28,11 @@ constexpr uint32_t LB_KLV_H2G_CTB_ADDR = 0x0902, LB_KLV_H2G_CTB_DESC = 0x0903, L
 constexpr uint32_t LB_KLV_G2H_CTB_ADDR = 0x0905, LB_KLV_G2H_CTB_DESC = 0x0906, LB_KLV_G2H_CTB_SIZE = 0x0907;
 // xe_guc_reset(): GDRST (regs/xe_gt_regs.h) GuC domain, 5 ms, then
 // GUC_STATUS must report the MIA core in reset.
+// xe_gt_tlb_invalidation: TLB_INVALIDATION with MAKE_INVAL_OP(FULL) (type 0,
+// heavy mode 0 << 8, FLUSH_CACHE bit 31), completed by a DONE event whose
+// first payload dword is the seqno.
+constexpr uint32_t LB_GUC_ACTION_TLB_INVALIDATION = 0x7000, LB_GUC_ACTION_TLB_INVALIDATION_DONE = 0x7001;
+constexpr uint32_t LB_GUC_TLB_INVAL_FULL_HEAVY_FLUSH = 1u << 31;
 constexpr uint32_t LB_GT_GDRST = 0x941c, LB_GT_GRDOM_GUC = 1u << 3;
 constexpr uint32_t LB_GUC_RESET_US = 5000, LB_GUC_STATUS_MIA_IN_RESET = 1u << 0;
 // Reply timeouts (µs) and own bound on NO_RESPONSE_RETRY loops.
@@ -84,6 +89,8 @@ LNL_API uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegiste
                                    uint8_t *ct, uint32_t ctBytes, const uint32_t *request,
                                    uint32_t dwords, uint32_t fence, LBGucCtExchange *run,
                                    uint32_t runBytes, uint32_t *data0);
+// One full GT TLB invalidation as a FAST_REQUEST (fence 0x8000 | seqno).
+LNL_API uint32_t lb_guc_tlb_inval_full(uint32_t seqno, LBCtMessage *out);
 // GDRST GuC-domain reset; *gdrst and *gucStatus are the last values read.
 LNL_API uint32_t lb_guc_reset(const LBForceWakeState *wake, const LBRegisterIO *io,
                               uint32_t *gdrst, uint32_t *gucStatus);

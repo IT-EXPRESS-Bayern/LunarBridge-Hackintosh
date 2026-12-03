@@ -283,3 +283,14 @@ extern "C" uint32_t lb_guc_reset(const LBForceWakeState *wake, const LBRegisterI
     if (!io->read32(io->context, 0xc000 /* GUC_STATUS */, gucStatus)) return LBGucMmioIO;
     return (*gucStatus & LB_GUC_STATUS_MIA_IN_RESET) ? LBGucMmioOK : LBGucMmioNotInReset;
 }
+
+extern "C" uint32_t lb_guc_tlb_inval_full(uint32_t seqno, LBCtMessage *out) {
+    if (!out || !seqno || seqno > 0x7fff) return LBGucMmioBadInput;
+    *out = {};
+    out->fence = 0x8000 | seqno;
+    out->count = 3;
+    out->data[0] = (LB_HXG_TYPE_FAST_REQUEST << LB_HXG_TYPE_SHIFT) | LB_GUC_ACTION_TLB_INVALIDATION;
+    out->data[1] = seqno;
+    out->data[2] = LB_GUC_TLB_INVAL_FULL_HEAVY_FLUSH;
+    return LBGucMmioOK;
+}

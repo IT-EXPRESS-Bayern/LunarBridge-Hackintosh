@@ -89,6 +89,11 @@ LNL_API uint32_t lb_ppgtt_init(LBPpgttTree *tree, uint32_t treeBytes,
 LNL_API uint32_t lb_ppgtt_bind(LBPpgttTree *tree, uint64_t *tables, uint64_t tableBytes,
                               uint64_t gpuAddress, const uint64_t *leafEntries,
                               uint32_t count);
+// Clear `count` present 4 KiB leaves at `gpuAddress` (xe_pt unbind); tables
+// stay allocated. All-or-nothing: a missing leaf fails before any write. The
+// GPU may still hold the old translation until the GT TLBs are invalidated.
+LNL_API uint32_t lb_ppgtt_unbind(LBPpgttTree *tree, uint64_t *tables, uint64_t tableBytes,
+                                uint64_t gpuAddress, uint32_t count);
 // Walk the encoded entries the way the GPU would and return the leaf and the
 // DMA address it resolves to. Directory entries are decoded, not trusted.
 LNL_API uint32_t lb_ppgtt_translate(const LBPpgttTree *tree, const uint64_t *tables,

@@ -750,7 +750,8 @@ def findings(record: dict) -> list[dict]:
             'order: a target run with --guc-load for the first PAT, GGTT, GuC status, hwconfig, '
             'CT round-trip, GuC reset, RCS0 enable, reload with the engine-aware ADS, and the first '
             'GuC-scheduled MI_STORE_DATA_IMM after MOCS and the CS workarounds, followed by one store '
-            'through a driver-built PPGTT tree; then the DSS-steered EU workarounds, LRC workarounds '
+            'through a driver-built PPGTT tree, a rebind with GuC TLB invalidation and a second '
+            'submission; then the DSS-steered EU workarounds, LRC workarounds '
             'and default LRCs')
 
     apple = record.get('appledriver', {})
