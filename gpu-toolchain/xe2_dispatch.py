@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Client-buffer image that runs the own Xe2 kernel through LBSubmit.
+"""Client-buffer image that runs the own Xe2 kernel through LBSubmit (render)
+or LBSubmitCompute (first CCS).
 
-The kext binds the whole client buffer at CLIENT_VA in the render context's
-PPGTT and starts its first dword as a non-privileged batch. This module lays
+The kext binds the whole client buffer at CLIENT_VA in the shared PPGTT and
+starts its first dword as a non-privileged batch. This module lays
 out batch, ISA, indirect data, input and output inside that one buffer and
 patches the two pointer arguments. Command encoding: see encode_batch().
 """
@@ -58,7 +59,7 @@ def _split(value: int) -> tuple[int, int]:
     return value & 0xffffffff, value >> 32
 
 
-def encode_batch(inline: bytes) -> list[int]:
+def encode_batch(inline: bytes, render: bool = False) -> list[int]:
     if len(inline) != payload.INLINE_BYTES: raise ValueError('inline_size')
     base_lo, base_hi = _split(CLIENT_VA)
     groups = ELEMENTS // LOCAL_SIZE
@@ -68,7 +69,8 @@ def encode_batch(inline: bytes) -> list[int]:
     flush = _pipe_control(1 << 9, (1 << 20) | (1 << 10) | (1 << 5))
     dw += flush
     # PIPELINE_SELECT GPGPU, mask bits 15:8 = 3: RCS starts in the 3D pipeline.
-    dw += [0x69040000 | (3 << 8) | 2]
+    # A CCS only has the GPGPU pipeline; compute-runtime emits none there.
+    if render: dw += [0x69040000 | (3 << 8) | 2]
     # STATE_COMPUTE_MODE: EU scheduling stall-based round robin (DW1 14:13 = 3),
     # 128 GRF (no large GRF), UAV coherency flush dataport L1 (DW2 bit 6); masks.
     dw += [0x61050001, (0xE000 << 16) | (3 << 13), (0x0040 << 16) | (1 << 6)]
@@ -113,12 +115,12 @@ def encode_batch(inline: bytes) -> list[int]:
     return dw
 
 
-def build_image() -> tuple[bytes, list[int]]:
-    """The whole client buffer and the expected output."""
+def build_image(render: bool = False) -> tuple[bytes, list[int]]:
+    """The whole client buffer and the expected output; render=True for RCS."""
     prepared = payload.prepare(payload.read_own_fixture(), count=ELEMENTS, local_size=LOCAL_SIZE)
     inline, indirect = cross_thread(prepared)
     image = bytearray(BUFFER_BYTES)
-    batch = encode_batch(inline)
+    batch = encode_batch(inline, render)
     if len(batch) * 4 > PAGE: raise ValueError('batch_size')
     struct.pack_into(f'<{len(batch)}I', image, BATCH, *batch)
     image[ISA:ISA + len(prepared.isa)] = prepared.isa

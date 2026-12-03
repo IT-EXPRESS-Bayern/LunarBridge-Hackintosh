@@ -136,7 +136,7 @@ def filtered_registry(nodes):
                    'LBDSSPerGroup', 'LBDSSSteering', 'LBEUWorkarounds', 'LBEUWorkaroundsVerified',
                    'LBFuse4', 'LBLrcWaStep', 'LBLrcWaStatus', 'LBLrcWaDwords', 'LBLrcWaOffsets',
                    'LBLrcWaReadback', 'LBLrcWaExchange', 'LBContextWorkaroundsVerified',
-                   'LBUserSubmitCount', 'LBUserSubmitStep', 'LBUserSubmitStatus', 'LBUserSubmitPages',
+                   'LBUserSubmitCount', 'LBUserSubmitQueue', 'LBUserSubmitStep', 'LBUserSubmitStatus', 'LBUserSubmitPages',
                    'LBUserSubmitSeqno', 'LBUserSubmitObservedSeqno', 'LBUserSubmitStartSeqno',
                    'LBUserSubmitElapsedUs', 'LBUserSubmitRingTail', 'LBUserSubmitTLBSeqno',
                    'LBUserSubmitPinned', 'LBUserSubmitExchange', 'LBUserSubmitTLBExchange',
@@ -241,28 +241,31 @@ def submit_probe(kit, connection, task):
     return {'status': f'0x{status:08x}', 'value': f'0x{value:08x}',
             'gpu_store_observed': status == 0 and value == SUBMIT_VALUE}
 
-def compute_probe(kit, connection, task):
-    """Run the own Xe2 kernel (gpu-toolchain/xe2_dispatch.py) through LBSubmit
-    and compare its 64 results with the CPU reference."""
+def compute_probe(kit, connection, task, engine='ccs'):
+    """Run the own Xe2 kernel (gpu-toolchain/xe2_dispatch.py) through
+    LBSubmitCompute (ccs, selector 11) or LBSubmit (rcs, selector 4) and
+    compare its 64 results with the CPU reference."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'gpu-toolchain'))
     import xe2_dispatch
-    image, want = xe2_dispatch.build_image()
+    image, want = xe2_dispatch.build_image(render=engine == 'rcs')
     address, size = c.c_uint64(), c.c_uint64()
     status = kit.IOConnectMapMemory64(connection, 0, task, c.byref(address), c.byref(size), 1)
     if status: raise RuntimeError(f'Buffer mapping: 0x{status:08x}')
     try:
         if size.value < len(image): raise ValueError('Mapped buffer smaller than the dispatch image')
         c.memmove(address.value, image, len(image))
-        status = kit.IOConnectCallMethod(connection, 4, None, 0, None, 0, None, None, None, None)
+        selector = 4 if engine == 'rcs' else 11
+        status = kit.IOConnectCallMethod(connection, selector, None, 0, None, 0, None, None, None, None)
         result = c.string_at(address.value, len(image))
     finally:
         kit.IOConnectUnmapMemory64(connection, 0, task, address.value)
     report = xe2_dispatch.check(result, want)
     report['status'] = f'0x{status:08x}'
+    report['engine'] = engine
     report['gpu_kernel_executed'] = status == 0 and report['kernel_results_match']
     return report
 
-def collect_iokit(memory_test=False, dma_test=False, guc_image=None, submit_test=False, compute_test=False):
+def collect_iokit(memory_test=False, dma_test=False, guc_image=None, submit_test=False, compute_test=None):
     kit = c.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit')
     system = c.CDLL('/usr/lib/libSystem.B.dylib')
     task = c.c_uint32.in_dll(system, 'mach_task_self_').value
@@ -338,7 +341,7 @@ def collect_iokit(memory_test=False, dma_test=False, guc_image=None, submit_test
                 kit.IOConnectUnmapMemory64.argtypes = [c.c_uint32, c.c_uint32, c.c_uint32, c.c_uint64]
                 kit.IOConnectUnmapMemory64.restype = c.c_uint32
                 if submit_test: report['submit_test'] = submit_probe(kit, connection.value, task)
-                if compute_test: report['compute_test'] = compute_probe(kit, connection.value, task)
+                if compute_test: report['compute_test'] = compute_probe(kit, connection.value, task, compute_test)
             except (OSError, RuntimeError, ValueError, ImportError) as exc:
                 report['submit_test' if submit_test else 'compute_test'] = {'error': str(exc)}
         cursor = 0
@@ -364,7 +367,7 @@ def main():
     parser.add_argument('--dma-test', action='store_true', help='Explicit 4 KiB IOKit DMA preparation probe; requires driver opt-in; never bind GPU memory')
     parser.add_argument('--guc-firmware', type=Path, help='lnl_guc_70.bin to hand to a --guc-load driver; runs the GuC bring-up once')
     parser.add_argument('--submit-test', action='store_true', help='After the GuC bring-up: run one store batch from the client buffer through LBSubmit (selector 4)')
-    parser.add_argument('--compute-test', action='store_true', help='After the GuC bring-up: run the own Xe2 kernel through LBSubmit and check its 64 results')
+    parser.add_argument('--compute-test', nargs='?', const='ccs', choices=('ccs', 'rcs'), help='After the GuC bring-up: run the own Xe2 kernel on the compute engine (ccs, LBSubmitCompute, default) or render engine (rcs, LBSubmit) and check its 64 results')
     parser.add_argument('--minutes', type=int, default=10, choices=range(1, 61))
     args = parser.parse_args()
     if sys.platform != 'darwin': raise SystemExit('Dieser Sammler benötigt natives macOS; hier wurde keine Geräteprobe ausgeführt.')

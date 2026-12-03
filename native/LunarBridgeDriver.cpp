@@ -326,11 +326,13 @@ IOReturn LunarBridgePCI::loadGucFirmware(const void *image, uint64_t bytes) {
     return _bringup.stage == LBBringupDone ? kIOReturnSuccess : kIOReturnIOError;
 }
 
-IOReturn LunarBridgePCI::submitUserBatch(LBDMAContext *dma, const void *cpu, uint64_t bytes, bool *pinned) {
-    if (!dma || !cpu || !pinned) return kIOReturnBadArgument;
+IOReturn LunarBridgePCI::submitUserBatch(uint32_t queue, LBDMAContext *dma, const void *cpu, uint64_t bytes,
+                                        bool *pinned) {
+    if (!dma || !cpu || !pinned || queue >= LB_QUEUE_COUNT) return kIOReturnBadArgument;
     IOLockLock(_lock);
     const bool ready = _gucEnabled && !_stopping && !_gucBusy && _gucImage &&
-                       _bringup.stage == LBBringupDone && _bringup.jobStep == 4;
+                       _bringup.stage == LBBringupDone && _bringup.jobStep == 4 &&
+                       (queue == LB_QUEUE_RENDER || _bringup.ccsStep == 6);
     if (ready) _gucBusy = true;
     IOLockUnlock(_lock);
     if (!ready) return _gucEnabled ? kIOReturnNotReady : kIOReturnUnsupported;
@@ -343,8 +345,8 @@ IOReturn LunarBridgePCI::submitUserBatch(LBDMAContext *dma, const void *cpu, uin
     if (ends && dma->ready() && dma->bytes() == bytes) {
         auto pci = OSDynamicCast(IOPCIDevice, getProvider());
         IOLockLock(_hardwareLock);
-        if (pci && _forcewake.drained() && _forcewake.queueReady())
-            _forcewake.submitUser(pci, this, static_cast<uint8_t *>(_gucImage->getBytesNoCopy()), &_gucRegions,
+        if (pci && _forcewake.drained() && _forcewake.queueReady(queue))
+            _forcewake.submitUser(pci, this, queue, static_cast<uint8_t *>(_gucImage->getBytesNoCopy()), &_gucRegions,
                                   dma->segmentData(), dma->segments(), bytes, &_userSubmit);
         else
             _userSubmit = {};
@@ -355,6 +357,7 @@ IOReturn LunarBridgePCI::submitUserBatch(LBDMAContext *dma, const void *cpu, uin
                : _userSubmit.status == LBGucMmioTimeout ? kIOReturnTimeout
                : _userSubmit.step ? kIOReturnIOError : kIOReturnNotReady;
         setProperty("LBUserSubmitCount", _userSubmits, 32);
+        setProperty("LBUserSubmitQueue", queue, 32);
         setProperty("LBUserSubmitStep", _userSubmit.step, 32);
         setProperty("LBUserSubmitStatus", _userSubmit.status, 32);
         setProperty("LBUserSubmitPages", _userSubmit.pages, 32);
@@ -713,7 +716,8 @@ IOReturn LunarBridgeUserClient::externalMethod(uint32_t selector, IOExternalMeth
         {invoke, 0, 0, 0, sizeof(LBArcInterfaceReport)},
         {invoke, 0, sizeof(LBArcRequest), 0, sizeof(LBArcDecision)},
         {invoke, 0, 0, 0, sizeof(LBArcPortReport)},
-        {invoke, 1, 0, 0, 0}
+        {invoke, 1, 0, 0, 0},
+        {invoke, 0, 0, 0, 0}
     };
     if (!args || selector >= LBSelectorCount) {
         traceRequest(LBMethodRejected, kIOReturnBadArgument, selector);
@@ -857,10 +861,12 @@ IOReturn LunarBridgeUserClient::perform(uint32_t selector, IOExternalMethodArgum
                           report.patWriteCount, report.lrcRenderTotalBytes);
             return kIOReturnSuccess;
         }
-        case LBSubmit: {
+        case LBSubmit:
+        case LBSubmitCompute: {
             if (!_buffer) return kIOReturnNotReady;
             bool pinned = false;
-            const IOReturn status = _owner->submitUserBatch(_dma, _buffer->getBytesNoCopy(), _bytes, &pinned);
+            const uint32_t queue = selector == LBSubmit ? LB_QUEUE_RENDER : LB_QUEUE_COMPUTE;
+            const IOReturn status = _owner->submitUserBatch(queue, _dma, _buffer->getBytesNoCopy(), _bytes, &pinned);
             _pinned |= pinned;
             if (status == kIOReturnUnsupported) _owner->trace(LBSubmitUnsupported, status, _context);
             return status;

@@ -246,6 +246,12 @@ Invalidierung, gibt der Client seine Seiten nie mehr frei
 Scheduler-Kontext vom Ende des Bring-ups kodiert und nicht ins Ledger
 übernommen; es hält Registrierung, Aktivierung und Aufräumreserve.
 
+Selector 11 (`LBSubmitCompute`) macht dasselbe auf der Queue der ersten CCS,
+die der Bring-up mit `LBComputeJobCompleted` (`ccsStep` 6) verlassen hat:
+Kontext 2, eigener Ring und PPHWSP, dieselbe PPGTT und dieselbe TLB-Seqno.
+Das ist der Weg, den compute-runtime auf Xe2 für Compute nimmt.
+`LBUserSubmitQueue` nennt die Queue des letzten Aufrufs (0 Render, 1 Compute).
+
 Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
 Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
 (Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/

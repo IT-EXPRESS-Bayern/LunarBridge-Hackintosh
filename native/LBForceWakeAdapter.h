@@ -95,6 +95,8 @@ constexpr uint32_t LB_LRC_WA_READBACK = 0x800;
 // invalidated. pinned: the GPU may still reach the client pages; the caller
 // must never release them.
 constexpr uint64_t LB_USER_VA = LB_FIRST_PPGTT_VA + 0x100000;
+// LBSubmit runs on the render queue, LBSubmitCompute on the first CCS.
+constexpr uint32_t LB_QUEUE_RENDER = 0, LB_QUEUE_COMPUTE = 1, LB_QUEUE_COUNT = 2;
 constexpr uint32_t LB_USER_FENCE_BASE = 0x8100, LB_USER_SUBMIT_TIMEOUT_US = 2000000;
 struct LBUserSubmit {
     uint32_t step, status, pages, seqno;
@@ -169,13 +171,15 @@ class LBForceWakeAdapter {
     bool _engineWindow = false, _mocsWindow = false, _euWaWindow = false;
     LBEngineWrite _engineWrites[LB_ENGINE_ENABLE_WRITES]{};
     LBPpgttTree _ppgtt{};
-    // The render queue after a completed bring-up: its scheduler context as
-    // committed then, the LRC offsets in the bring-up buffer, ring tail, next
-    // job and TLB seqno. ready drops on any failed submission (hung).
-    struct RenderQueue {
+    // The render and compute queues after a completed bring-up: scheduler
+    // context as committed then, LRC offsets in the bring-up buffer, ring tail,
+    // next job, engine. ready drops on any failed submission (hung). Both
+    // share the one PPGTT, so the TLB seqno is shared.
+    struct Queue {
         LBGuCSchedulerContext context;
-        uint32_t ring, image, pphwsp, pphwspGgtt, tail, seqno, tlbSeqno, ready;
-    } _queue{};
+        uint32_t ring, image, pphwsp, pphwspGgtt, tail, seqno, ready, engineClass, mmioBase;
+    } _queues[LB_QUEUE_COUNT]{};
+    uint32_t _tlbSeqno = 0;
     uint64_t _userLeaves[LB_PPGTT_MAX_BIND_PAGES]{};
     void submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase, LBGucBringup *out);
     void remapAndResubmit(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
@@ -230,9 +234,9 @@ public:
                     uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,
                     const LBGucAdsLayout *ads, LBGucLoadPlan *scratch, LBGucBringup *out);
     // LBSubmit on the bring-up buffer and regions, serialized like bringUpGuc.
-    void submitUser(IOPCIDevice *, IOService *, uint8_t *buffer, const LBGucBuffers *regions,
+    void submitUser(IOPCIDevice *, IOService *, uint32_t queue, uint8_t *buffer, const LBGucBuffers *regions,
                     const LBDmaSegment *segments, uint32_t segmentCount, uint64_t bytes, LBUserSubmit *out);
-    bool queueReady() const { return _queue.ready != 0; }
+    bool queueReady(uint32_t queue) const { return queue < LB_QUEUE_COUNT && _queues[queue].ready != 0; }
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }
     uint32_t patStatus() const { return _patStatus; }

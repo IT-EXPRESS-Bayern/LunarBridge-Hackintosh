@@ -65,10 +65,12 @@ Die Linux-Aufrufreihenfolge allein bestätigt keinen sicheren XNU-Energiepfad.
 | 7 | keine | ArcInterfaceReport, 576 Byte | Arc-Operationstabelle mit ioctl-Bezug, Unterschieden und fehlenden Qualifikationen; GPU/Metal=0 |
 | 8 | ArcRequest, 480 Byte | ArcDecision, 80 Byte | Prüft **eine** Arc-Anfrageform und liefert ihr Urteil; submittiert nichts |
 | 9 | keine | ArcPortReport, 112 Byte | Was die portierten Xe2-Module programmieren würden: PAT-Plan, LRC-Layout (elf Kontextschreibvorgänge) und Deskriptorvorlage; `patProgrammed` und `lrcSubmitted` bleiben 0 |
+| 10 | ein uint64, Imagelänge | keine | GuC-Bring-up mit dem Image am Pufferanfang (`LBEnableGuCLoad`) |
+| 11 | keine | keine | Wie 4, aber auf der Queue der ersten CCS (braucht den CCS-Job des Bring-ups) |
 
 Selector 0 bis 6 behalten ihre ABI-1-Formen unverändert; 7 bis 9 sind additiv.
-Beide neuen Selektoren sind reine CPU-Prüfpfade: Selector 4 bleibt der einzige
-Submitpfad. Alle Längen prüft der native
+Selector 7 bis 9 sind reine CPU-Prüfpfade; Submitpfade sind Selector 4
+(Render) und 11 (Compute). Alle Längen prüft der native
 Dispatch über `IOExternalMethodDispatch`; Skalare, variable Strukturlängen und
 asynchrone Referenzen werden abgelehnt. Little-Endian-x86_64-Felder mit festen
 Breiten, keine Pointer in der Nutzlast. Bei Selector 8 muss `owner` null sein:

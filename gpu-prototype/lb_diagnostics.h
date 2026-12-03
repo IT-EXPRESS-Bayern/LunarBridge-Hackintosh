@@ -76,6 +76,8 @@ struct LBTraceRing {
 // None of them submits work. LBSubmit runs the client buffer as one batch on
 // the render queue of a completed GuC bring-up, else returns Unsupported
 // (no GuC opt-in) or NotReady; results are LBUserSubmit* properties.
+// LBSubmitCompute does the same on the first compute engine (CCS), the queue
+// compute-runtime uses on Xe2; it needs the bring-up's CCS job to have run.
 enum LBSelector : uint32_t {
     LBGetSnapshot = 0, LBAllocateBuffer = 1, LBGetBufferInfo = 2,
     LBReadTrace = 3, LBSubmit = 4, LBGetDMAInfo = 5,
@@ -83,7 +85,7 @@ enum LBSelector : uint32_t {
     LBGetArcPortPlan = 9,
     // scalar[0] = image bytes at the start of this client's shared buffer.
     // Needs LBEnableGuCLoad; runs the one-shot GuC bring-up on a kernel copy.
-    LBLoadGuCFirmware = 10, LBSelectorCount = 11
+    LBLoadGuCFirmware = 10, LBSubmitCompute = 11, LBSelectorCount = 12
 };
 
 struct LBBufferInfo {

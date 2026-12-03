@@ -1,12 +1,13 @@
-# Eigener Xe2-Kernel über LBSubmit
+# Eigener Xe2-Kernel über LBSubmitCompute
 
-`xe2_dispatch.py` baut den ganzen Client-Puffer, den Selector 4 (`LBSubmit`)
-an `0x1_0010_0000` in die PPGTT des Render-Kontexts bindet und ab Byte 0 als
-nicht privilegierten Batch startet:
+`xe2_dispatch.py` baut den ganzen Client-Puffer, den Selector 11
+(`LBSubmitCompute`, erste CCS, Standard) oder Selector 4 (`LBSubmit`, RCS) an
+`0x1_0010_0000` in die gemeinsame PPGTT bindet und ab Byte 0 als nicht
+privilegierten Batch startet:
 
 | Offset | Inhalt |
 | ---: | --- |
-| `0x0000` | Batch (92 Dwords) |
+| `0x0000` | Batch (92 Dwords auf RCS, 90 auf CCS) |
 | `0x1000` | ISA des eigenen Kernels (896 Byte, unverändert, keine Implicit-Args) |
 | `0x2000` | indirekte Cross-Thread-Daten: Ausgabezeiger, `count`, Nullen bis 64 Byte |
 | `0x3000` | 64 Eingabewerte |
@@ -14,7 +15,8 @@ nicht privilegierten Batch startet:
 | `0x5000` | Marker des abschließenden PIPE_CONTROL, `+0x40` Post-Sync des Walkers |
 
 Batchfolge: PIPE_CONTROL (CS-Stall, DC-Flush, Dataport-Flush, Texture-
-Invalidate), PIPELINE_SELECT GPGPU (der RCS startet in der 3D-Pipeline),
+Invalidate), nur auf RCS PIPELINE_SELECT GPGPU (der RCS startet in der
+3D-Pipeline, die CCS kennt nur GPGPU),
 STATE_COMPUTE_MODE, CFE_STATE, PIPE_CONTROL, STATE_BASE_ADDRESS, COMPUTE_WALKER,
 PIPE_CONTROL mit Post-Sync, MI_BATCH_BUFFER_END.
 
@@ -38,14 +40,16 @@ für diesen Kernel setzt:
   (`disable_mid_thread_preemption`), zwei Gruppen für 64 Elemente.
 
 Offen und nur auf der Hardware zu klären: compute-runtime nutzt auf Xe2 nur
-CCS, nie RCS (PIPELINE_SELECT stammt aus Mesas `xe2.xml`); die EU-Zahl für
+CCS, nie RCS, deshalb ist CCS der Standard und der RCS-Weg (PIPELINE_SELECT aus
+Mesas `xe2.xml`) nur der Vergleich; die EU-Zahl für
 `MaximumNumberOfThreads` ist mit 56 angenommen; ob STATE_SIP nötig ist, wenn
 der Kernel Thread-Preemption abschaltet.
 
 ```bash
 sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin --compute-test
+sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin --compute-test rcs
 ```
 
-`compute_test.gpu_kernel_executed` ist nur wahr, wenn Selector 4 Erfolg meldet
+`compute_test.gpu_kernel_executed` ist nur wahr, wenn der Selector Erfolg meldet
 und alle 64 Ausgaben der CPU-Referenz gleichen. Die Referenz stimmt Wert für
 Wert mit `fixtures/own-kernel-results.bin` aus dem Windows-Lauf überein.

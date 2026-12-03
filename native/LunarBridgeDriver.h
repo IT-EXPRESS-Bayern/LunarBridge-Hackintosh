@@ -60,9 +60,10 @@ public:
     void releaseBuffer(uint64_t bytes);
     // Copies the image first; the shared buffer may change underneath.
     IOReturn loadGucFirmware(const void *image, uint64_t bytes);
-    // LBSubmit: one client batch on the render queue; *pinned when the GPU
-    // may still reach the client pages, which must then never be released.
-    IOReturn submitUserBatch(LBDMAContext *dma, const void *cpu, uint64_t bytes, bool *pinned);
+    // LBSubmit / LBSubmitCompute: one client batch on the render or compute
+    // queue; *pinned when the GPU may still reach the client pages, which must
+    // then never be released.
+    IOReturn submitUserBatch(uint32_t queue, LBDMAContext *dma, const void *cpu, uint64_t bytes, bool *pinned);
     IOReturn prepareDMA(LBDMAContext *context, IOBufferMemoryDescriptor *memory,
                         uint32_t owner, uint64_t bytes);
 };

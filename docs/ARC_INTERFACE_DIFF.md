@@ -142,7 +142,8 @@ unabhängig vom einzelnen Feld: `FixedStructSize`, `NoExtensionChain`,
    [portierten Xe2-Plan](ARC_PORT_FROM_LINUX.md). Selector 0 bis 6 bleiben unverändert, Selector 4
    (`LBSubmit`) behält seine Form ohne Ein- und Ausgaben; ohne GuC-Opt-in
    liefert er `kIOReturnUnsupported`, nach abgeschlossenem Bring-up führt er
-   den Client-Puffer als Batch aus ([GPU_BRINGUP.md](GPU_BRINGUP.md)). Trace-Ereignisse
+   den Client-Puffer als Batch aus ([GPU_BRINGUP.md](GPU_BRINGUP.md)); Selector 11
+   (`LBSubmitCompute`) tut das auf der ersten CCS. Trace-Ereignisse
    60 bis 62 halten Abfrage, Annahme und Ablehnung fest.
 5. **Werkzeuge und Builds**: `tools/compare_interfaces.py` erzeugt den
    Vergleich und verifiziert die kompilierte Tabelle gegen die Quellen;

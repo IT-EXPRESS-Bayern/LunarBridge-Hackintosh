@@ -10,7 +10,8 @@
 static_assert(LBGetArcInterface == LB_ARC_SELECTOR_DESCRIBE, "Arc describe selector drifted");
 static_assert(LBCheckArcRequest == LB_ARC_SELECTOR_CHECK, "Arc check selector drifted");
 static_assert(LBGetArcPortPlan == LB_ARC_SELECTOR_PORT, "Arc port selector drifted");
-static_assert(LBLoadGuCFirmware == LB_ARC_SELECTOR_PORT + 1 && LBSelectorCount == LBLoadGuCFirmware + 1,
+static_assert(LBLoadGuCFirmware == LB_ARC_SELECTOR_PORT + 1 && LBSubmitCompute == LBLoadGuCFirmware + 1 &&
+              LBSelectorCount == LBSubmitCompute + 1,
               "Selector count drifted");
 
 namespace {
