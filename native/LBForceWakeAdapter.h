@@ -112,7 +112,7 @@ struct LBLrcWaRun {
 // minimum preemption timeout, scheduling disabled (MODE_DONE), the context
 // deregistered (DEREGISTER_DONE); then this driver builds the queue anew.
 // step: 1 policy sent, 2 disabled, 3 deregistered, 4 LRC rebuilt,
-// 5 registered, 6 enabled, 7 ready (render: workaround job ran again).
+// 5 registered, 6 enabled, 7 ready (workaround job ran again).
 struct LBQueueRecovery {
     uint32_t step, status, schedulerStatus, contextId;
     LBGucCtExchange policy, disable, deregister, registration, enable;
@@ -174,6 +174,9 @@ struct LBGucBringup {
     uint32_t dssPerGroup, dssGroup, dssInstance, euReserved;
     LBPatRun euWa;
     LBLrcWaRun lrcWa;
+    // The same job on the CCS context (xe_gt_record_default_lrcs() primes
+    // every engine class), after its first store.
+    LBLrcWaRun ccsWa;
 };
 
 class LBForceWakeAdapter {
@@ -206,11 +209,12 @@ class LBForceWakeAdapter {
     void runBatchJob(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
                      uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out);
     void runComputeJob(uint8_t *buffer, const LBGucBuffers &r, LBGucBringup *out);
-    // The workaround job as job `seqno` on the render context whose PPHWSP is
-    // at buffer offset pphwsp; ggttBase maps buffer offsets to GGTT.
+    // The workaround job as job `seqno` on the engineClass context (ring at
+    // mmioBase) whose PPHWSP is at buffer offset pphwsp; ggttBase maps buffer
+    // offsets to GGTT.
     void runWaJob(uint8_t *buffer, const LBGucBuffers &r, uint32_t ggttBase, LBGuCSchedulerContext *context,
                   uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, uint32_t seqno, uint32_t fence,
-                  LBLrcWaRun *out);
+                  uint32_t engineClass, uint32_t mmioBase, LBLrcWaRun *out);
     // After a timeout: stop the queue's context, then (rebuild) build it again.
     bool stopQueue(uint8_t *buffer, const LBGucBuffers &r, uint32_t queue, LBQueueRecovery *out);
     void rebuildQueue(uint8_t *buffer, const LBGucBuffers &r, uint32_t queue, LBQueueRecovery *out);

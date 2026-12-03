@@ -249,7 +249,11 @@ Scheduler-Kontext vom Ende des Bring-ups kodiert und nicht ins Ledger
 Selector 11 (`LBSubmitCompute`) macht dasselbe auf der Queue der ersten CCS,
 die der Bring-up mit `LBComputeJobCompleted` (`ccsStep` 6) verlassen hat:
 Kontext 2, eigener Ring und PPHWSP, dieselbe PPGTT und dieselbe TLB-Seqno.
-Das ist der Weg, den compute-runtime auf Xe2 für Compute nimmt.
+Das ist der Weg, den compute-runtime auf Xe2 für Compute nimmt. Vorher läuft
+der Kontext-Workaround-Job auch auf der CCS, wie `xe_gt_record_default_lrcs()`
+jede Engine-Klasse vorbereitet: dort nur `CS_CHICKEN1` (Preemption auf
+Thread-Group-Ebene), wenn `XEHP_FUSE4` das Mid-Thread-Preemption abschaltet
+(`LBCCSWorkaroundStep`, `LBCCSWorkaroundsVerified`).
 `LBUserSubmitQueue` nennt die Queue des letzten Aufrufs (0 Render, 1 Compute).
 
 Hängt ein Client-Job (Seqno nach 2 s nicht gesehen), stoppt der Treiber den
@@ -261,7 +265,7 @@ Kontext, bevor er die Seiten löst, wie `guc_exec_queue_timedout_job()` in
 `DEREGISTER_CONTEXT` bis `DEREGISTER_DONE`. Danach liest der GuC die LRC nicht
 mehr. Linux sperrt eine solche Queue; hier baut der Treiber sie nach Entbinden
 und TLB-Invalidierung neu: frische LRC an derselben Stelle, Registrierung und
-Aktivierung unter derselben GuC-ID mit neuer Epoche, auf der Render-Queue
+Aktivierung unter derselben GuC-ID mit neuer Epoche, danach auf beiden Queues
 noch einmal der Workaround-Job. `LBUserSubmitRecoveryStep`: 1 Policy, 2
 deaktiviert, 3 deregistriert, 4 LRC neu, 5 registriert, 6 aktiviert, 7 bereit
 (`LBQueueRecovered`); `LBQueueRecoveryCount` zählt die Versuche,

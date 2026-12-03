@@ -734,11 +734,15 @@ void LBForceWakeAdapter::runComputeJob(uint8_t *buffer, const LBGucBuffers &r, L
                                     __ATOMIC_ACQUIRE);
     if (out->ccsValue != LB_CCS_VALUE) { out->ccsStatus = LBGucMmioUnexpectedData; return; }
     out->ccsStep = 6;
+    const uint32_t pphwsp = static_cast<uint32_t>(r.ccsLrc + layout.pphwspOffset);
+    runWaJob(buffer, r, _ggttBase, &context, ringWords, words, pphwsp, LB_JOB_SEQNO + 1, 0x800A,
+             LBLrcComputeClass, base, &out->ccsWa);
+    // A job written to the ring but never seen complete leaves the queue unusable.
+    if (out->ccsWa.step != 0 && out->ccsWa.step < 3) return;
     _queues[LB_QUEUE_COMPUTE] = {context, static_cast<uint32_t>(r.ccsLrc + layout.ringOffset),
-                                 static_cast<uint32_t>(r.ccsLrc + layout.imageOffset),
-                                 static_cast<uint32_t>(r.ccsLrc + layout.pphwspOffset),
-                                 static_cast<uint32_t>(lrcGgtt + layout.pphwspOffset),
-                                 dwords * 4, LB_JOB_SEQNO + 1, 1, LBLrcComputeClass, base};
+                                 static_cast<uint32_t>(r.ccsLrc + layout.imageOffset), pphwsp,
+                                 static_cast<uint32_t>(lrcGgtt + layout.pphwspOffset), words[LB_CTX_RING_TAIL],
+                                 LB_JOB_SEQNO + (out->ccsWa.step >= 3 ? 2 : 1), 1, LBLrcComputeClass, base};
 }
 
 // The third submission in the form every later job takes: a batch buffer in
@@ -809,22 +813,23 @@ void LBForceWakeAdapter::runBatchJob(uint8_t *buffer, const LBGucBuffers &r,
 
 void LBForceWakeAdapter::runWaJob(uint8_t *buffer, const LBGucBuffers &r, uint32_t ggttBase,
                                   LBGuCSchedulerContext *context, uint32_t *ringWords, uint32_t *imageWords,
-                                  uint32_t pphwsp, uint32_t seqno, uint32_t fence, LBLrcWaRun *out) {
+                                  uint32_t pphwsp, uint32_t seqno, uint32_t fence, uint32_t engineClass,
+                                  uint32_t mmioBase, LBLrcWaRun *out) {
     auto callbacks = io();
     LBLrcWaPlan plan{};
     if (!read32(LB_XEHP_FUSE4, &out->fuse4)) { out->status = LBGucMmioIO; return; }
-    out->status = lb_xe2_lrc_wa_plan(LBLrcRenderClass, LB_RENDER_RING_BASE, _graphicsRevid, out->fuse4, &plan);
+    out->status = lb_xe2_lrc_wa_plan(engineClass, mmioBase, _graphicsRevid, out->fuse4, &plan);
     auto *batch = reinterpret_cast<uint32_t *>(buffer + r.batch);
     auto *readback = reinterpret_cast<uint32_t *>(buffer + r.remap + LB_LRC_WA_READBACK);
     if (out->status == LBLrcOK) {
         out->count = plan.count;
         for (uint32_t i = 0; i < plan.count; ++i) { out->offset[i] = plan.offset[i]; readback[i] = 0; }
-        out->status = lb_xe2_lrc_wa_job(&plan, LBLrcRenderClass, ggttBase + r.remap + LB_LRC_WA_READBACK,
+        out->status = lb_xe2_lrc_wa_job(&plan, engineClass, ggttBase + r.remap + LB_LRC_WA_READBACK,
                                         batch, LB_GPU_PAGE / 4, &out->dwords);
     }
     if (out->status != LBLrcOK) return;
-    const LBRingJob job{LBLrcRenderClass, ggttBase + pphwsp, uint64_t(ggttBase) + r.batch,
-                        seqno, LB_RING_JOB_GGTT_BATCH, _graphicsRevid, LB_RENDER_RING_BASE};
+    const LBRingJob job{engineClass, ggttBase + pphwsp, uint64_t(ggttBase) + r.batch,
+                        seqno, LB_RING_JOB_GGTT_BATCH, _graphicsRevid, mmioBase};
     const uint32_t at = imageWords[LB_CTX_RING_TAIL] / 4;
     uint32_t dwords = 0;
     out->status = lb_ring_job_emit(&job, ringWords + at, LB_RING_JOB_MAX_DWORDS, &dwords);
@@ -1016,7 +1021,7 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
             if (out->jobStep == 4)
                 runWaJob(buffer, r, static_cast<uint32_t>(ggttBase), &context, ringWords, words,
                          static_cast<uint32_t>(r.lrc + layout.pphwspOffset), LB_JOB_SEQNO + 1, 0x8004,
-                         &out->lrcWa);
+                         LBLrcRenderClass, LB_RENDER_RING_BASE, &out->lrcWa);
             // A job written to the ring but never seen complete leaves the queue unusable.
             if (out->jobStep == 4 && (out->lrcWa.step == 0 || out->lrcWa.step >= 3))
                 _queues[LB_QUEUE_RENDER] = {context, static_cast<uint32_t>(r.lrc + layout.ringOffset),
@@ -1091,9 +1096,9 @@ bool LBForceWakeAdapter::stopQueue(uint8_t *buffer, const LBGucBuffers &r, uint3
 }
 
 // A fresh LRC at the same place (prologue only in the ring), registered and
-// enabled under the same GuC ID with the next epoch; the render queue then
-// runs the context workaround job again, as every new Linux context starts
-// from the default LRC that carries it.
+// enabled under the same GuC ID with the next epoch; then the context
+// workaround job runs again, as every new Linux context starts from the
+// default LRC that carries it.
 void LBForceWakeAdapter::rebuildQueue(uint8_t *buffer, const LBGucBuffers &r, uint32_t queue, LBQueueRecovery *out) {
     auto callbacks = io();
     Queue &q = _queues[queue];
@@ -1140,13 +1145,11 @@ void LBForceWakeAdapter::rebuildQueue(uint8_t *buffer, const LBGucBuffers &r, ui
     q.context = context;
     q.tail = dwords * 4;
     q.seqno = LB_JOB_SEQNO;
-    if (q.engineClass == LBLrcRenderClass) {
-        runWaJob(buffer, r, _ggttBase, &q.context, ringWords, words, q.pphwsp, LB_JOB_SEQNO,
-                 LB_RECOVERY_FENCE + 5, &out->wa);
-        if (out->wa.step < 3) { out->status = out->wa.status; return; }
-        q.tail = words[LB_CTX_RING_TAIL];
-        q.seqno = LB_JOB_SEQNO + 1;
-    }
+    runWaJob(buffer, r, _ggttBase, &q.context, ringWords, words, q.pphwsp, LB_JOB_SEQNO,
+             LB_RECOVERY_FENCE + 5, q.engineClass, q.mmioBase, &out->wa);
+    if (out->wa.step < 3) { out->status = out->wa.status; return; }
+    q.tail = words[LB_CTX_RING_TAIL];
+    q.seqno = LB_JOB_SEQNO + 1;
     out->step = 7;
     q.ready = 1;
 }

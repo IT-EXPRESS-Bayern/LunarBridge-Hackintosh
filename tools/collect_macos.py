@@ -140,6 +140,8 @@ def filtered_registry(nodes):
                    'LBJobDwords', 'LBJobElapsedUs', 'LBJobExchange', 'LBBatchJobCompleted',
                    'LBCCSInstance', 'LBCCSMIMode', 'LBCCSStep', 'LBCCSStatus', 'LBCCSSeqno', 'LBCCSValue',
                    'LBCCSElapsedUs', 'LBCCSContextDescriptor', 'LBCCSExchanges', 'LBComputeJobCompleted',
+                   'LBCCSWorkaroundStep', 'LBCCSWorkaroundStatus', 'LBCCSWorkaroundOffsets',
+                   'LBCCSWorkaroundReadback', 'LBCCSWorkaroundsVerified',
                    'LBDSSPerGroup', 'LBDSSSteering', 'LBEUWorkarounds', 'LBEUWorkaroundsVerified',
                    'LBFuse4', 'LBLrcWaStep', 'LBLrcWaStatus', 'LBLrcWaDwords', 'LBLrcWaOffsets',
                    'LBLrcWaReadback', 'LBLrcWaExchange', 'LBContextWorkaroundsVerified',
