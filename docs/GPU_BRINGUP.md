@@ -108,7 +108,18 @@ Firmwarebereich (Größe aus dem CSS-Header). Die gepackten Strukturoffsets aus
 Upstream-Strukturen geprüft (`__guc_ads_blob` ohne Endteil = 21820 Bytes). Ein
 erfolgreicher RSA-Check und uCode-Start ist an `LBGuCBootrom`/`LBGuCUkernel`
 ablesbar, auch wenn der uKernel danach mangels ADS mit einem Fehlercode stehen
-bleibt. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
+bleibt.
+
+Die vollständige ADS für den zweiten Ladevorgang (`xe_guc_ads_populate`) ist
+als reine Werteberechnung vorbereitet (`lb_guc_ads_full_layout`,
+`lb_guc_ads_populate_full`): Engine-Masken pro GuC-Klasse (Primär-GT nach
+`XE2_GFX_FEATURES`: RCS0, BCS0, BCS8 und CCS0-3 nach FUSE4; Video und GSC
+gehören zum Media-GT), Mapping-Tabelle logisch zu physisch, Golden-Context-
+Bereich direkt nach dem Blob mit Kontextgrößen für Grafikversion 20 (Render
+16 KiB, Compute 12 KiB, sonst 8 KiB) und `eng_state_size` = Größe minus
+4480 Bytes. Register-Save/Restore-Listen, Capture-Listen, WA-KLVs und
+USM-Queues bleiben leer; das weicht von Linux ab. Der Adapter benutzt diese ADS
+noch nicht: GuC-Reset und Neuladen fehlen. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
 Bindung nie mehr freigegeben (`LBGuCResourcesQuarantined`).
 
 Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
