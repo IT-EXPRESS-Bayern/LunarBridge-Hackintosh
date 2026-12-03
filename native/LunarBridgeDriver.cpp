@@ -477,6 +477,14 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBCCSContextDescriptor", _bringup.ccsDescriptor, 64);
     setProperty("LBCCSExchanges", _bringup.ccsExchange, sizeof(_bringup.ccsExchange));
     setProperty("LBComputeJobCompleted", st == LBBringupDone && _bringup.ccsStep == 6);
+    setProperty("LBFuse4", _bringup.fuse4, 32);
+    setProperty("LBLrcWaStep", _bringup.lrcWaStep, 32);
+    setProperty("LBLrcWaStatus", _bringup.lrcWaStatus, 32);
+    setProperty("LBLrcWaDwords", _bringup.lrcWaDwords, 32);
+    setProperty("LBLrcWaOffsets", _bringup.lrcWaOffset, 4 * _bringup.lrcWaCount);
+    setProperty("LBLrcWaReadback", _bringup.lrcWaReadback, 4 * _bringup.lrcWaCount);
+    setProperty("LBLrcWaExchange", &_bringup.lrcWaExchange, sizeof(_bringup.lrcWaExchange));
+    setProperty("LBContextWorkaroundsVerified", st == LBBringupDone && _bringup.lrcWaStep == 4);
     setProperty("LBDSSPerGroup", _bringup.dssPerGroup, 32);
     setProperty("LBDSSSteering", (_bringup.dssGroup << 8) | _bringup.dssInstance, 32);
     setProperty("LBEUWorkarounds", &_bringup.euWa, sizeof(_bringup.euWa));

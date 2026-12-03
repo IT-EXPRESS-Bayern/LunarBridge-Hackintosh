@@ -312,6 +312,7 @@ extern "C" uint32_t lb_ring_job_emit(const LBRingJob *job, uint32_t *out, uint32
     if (!job || !out || !dwords || capacity < LB_RING_JOB_MAX_DWORDS ||
         (job->engineClass != LBLrcRenderClass && job->engineClass != LBLrcComputeClass) ||
         !job->pphwspGgtt || (job->pphwspGgtt & (LB_GPU_PAGE - 1)) || !job->seqno ||
+        (job->flags & ~(LB_RING_JOB_FLUSH_TLB | LB_RING_JOB_GGTT_BATCH)) ||
         (job->batchAddress & 3) || job->batchAddress >= LB_GPU_VA_LIMIT) return LBLrcInput;
     const bool render = job->engineClass == LBLrcRenderClass;
     const uint32_t mask = render ? 0 : LB_PC_3D_ENGINE_FLAGS;
@@ -327,7 +328,7 @@ extern "C" uint32_t lb_ring_job_emit(const LBRingJob *job, uint32_t *out, uint32
         LB_PC_INSTRUCTION_CACHE_INVALIDATE | LB_PC_TEXTURE_CACHE_INVALIDATE |
         LB_PC_VF_CACHE_INVALIDATE | LB_PC_CONST_CACHE_INVALIDATE |
         LB_PC_STATE_CACHE_INVALIDATE | LB_PC_QW_WRITE | LB_PC_STORE_DATA_INDEX;
-    if (job->flushTlb) flags1 |= LB_PC_TLB_INVALIDATE;
+    if (job->flags & LB_RING_JOB_FLUSH_TLB) flags1 |= LB_PC_TLB_INVALIDATE;
     flags1 &= ~mask;
     const uint32_t flags0 = flags1 & LB_PC_VF_CACHE_INVALIDATE ? LB_PC0_L3_READ_ONLY_CACHE_INVALIDATE : 0;
     i = pipe_control(dw, i, flags0, flags1, LB_LRC_PPHWSP_FLUSH_INVAL_SCRATCH, 0);
@@ -335,8 +336,8 @@ extern "C" uint32_t lb_ring_job_emit(const LBRingJob *job, uint32_t *out, uint32
     dw[i++] = LB_MI_ARB_CHECK | (1u << 8);  // preparser_disable(false)
     lb_mi_store_dword_ggtt(job->pphwspGgtt + LB_LRC_START_SEQNO_OFFSET, job->seqno, dw + i);
     i += LB_MI_STORE_DWORD_DWORDS;
-    // emit_bb_start() with the PPGTT flag of a job on a VM.
-    dw[i++] = LB_MI_BATCH_BUFFER_START | LB_MI_BB_PPGTT | (3 - 2);
+    // emit_bb_start(): the PPGTT flag only for a job on a VM.
+    dw[i++] = LB_MI_BATCH_BUFFER_START | (job->flags & LB_RING_JOB_GGTT_BATCH ? 0 : LB_MI_BB_PPGTT) | (3 - 2);
     dw[i++] = uint32_t(job->batchAddress);
     dw[i++] = uint32_t(job->batchAddress >> 32);
     // emit_render_cache_flush(): Wa_14016712196 (12.55) and Wa_1409600907
@@ -398,5 +399,122 @@ extern "C" uint32_t lb_mi_copy_dword_ggtt(uint32_t dstGgtt, uint32_t srcGgtt,
     out[2] = 0;
     out[3] = srcGgtt;
     out[4] = 0;
+    return LBLrcOK;
+}
+
+namespace {
+// xe_hpg_svg_state (xe_lrc.c) as CMD_3DSTATE_* headers from
+// instructions/xe_gfxpipe_commands.h; 3DSTATE_DRAWING_RECTANGLE is replaced by
+// 3DSTATE_DRAWING_RECTANGLE_FAST on graphics 20 and later.
+struct SvgState { uint32_t instr, dwords; };
+constexpr SvgState kXe2SvgState[LB_XE2_SVG_STATES] = {
+    {0x78150000, 11}, {0x78190000, 11}, {0x781a0000, 11}, {0x78160000, 11}, {0x78090000, 69},
+    {0x78550000, 5}, {0x784a0000, 2}, {0x78560000, 3}, {0x78100000, 9}, {0x78260000, 2},
+    {0x782b0000, 2}, {0x78580000, 3}, {0x781e0000, 5}, {0x78600000, 8}, {0x78610000, 8},
+    {0x78620000, 8}, {0x78630000, 8}, {0x78120000, 4}, {0x786c0000, 6}, {0x78810000, 2},
+    {0x78130000, 4}, {0x780f0000, 2}, {0x78210000, 2}, {0x78500000, 5}, {0x786e0000, 4},
+    {0x78520000, 6}, {0x780d0000, 2}, {0x781b0000, 9}, {0x78270000, 2}, {0x782c0000, 2},
+    {0x78590000, 3}, {0x787c0000, 3}, {0x787d0000, 7}, {0x787e0000, 10}, {0x78800000, 3},
+    {0x781c0000, 5}, {0x78790000, 2}, {0x781d0000, 11}, {0x78280000, 2}, {0x782d0000, 2},
+    {0x785a0000, 3}, {0x78110000, 10}, {0x78290000, 2}, {0x782e0000, 2}, {0x785b0000, 3},
+    {0x78770000, 3}, {0x787b0000, 10}, {0x787f0000, 3}, {0x787a0000, 8}, {0x78000000, 4}};
+
+constexpr uint32_t alu(uint32_t opcode, uint32_t a, uint32_t b) { return (opcode << 20) | (a << 10) | b; }
+
+void add_wa(LBLrcWaPlan *p, uint32_t offset, uint32_t clear, uint32_t set, bool masked) {
+    for (uint32_t i = 0; i < p->count; ++i)
+        if (p->offset[i] == offset) { p->clear[i] |= clear; p->set[i] |= set; return; }
+    uint32_t at = p->count++;
+    for (; at && p->offset[at - 1] > offset; --at) {
+        p->offset[at] = p->offset[at - 1]; p->clear[at] = p->clear[at - 1];
+        p->set[at] = p->set[at - 1]; p->masked[at] = p->masked[at - 1];
+    }
+    p->offset[at] = offset; p->clear[at] = clear; p->set[at] = set; p->masked[at] = masked ? 1 : 0;
+}
+}  // namespace
+
+extern "C" uint32_t lb_xe2_lrc_wa_plan(uint32_t engineClass, uint32_t mmioBase, uint32_t graphicsRevid,
+                                      uint32_t fuse4, LBLrcWaPlan *plan) {
+    if (!plan || (engineClass != LBLrcRenderClass && engineClass != LBLrcComputeClass) ||
+        (engineClass == LBLrcRenderClass && mmioBase != LB_RENDER_RING_BASE)) return LBLrcInput;
+    bool known = engineClass == LBLrcRenderClass;
+    for (uint32_t i = 0; i < 4; ++i) known |= mmioBase == LB_COMPUTE_RING_BASE[i];
+    if (!known) return LBLrcInput;
+    LBLrcWaPlan p{};
+    // lrc_setup DISABLE_WMTP_ON_UNSUPPORTED_HW: CS_CHICKEN1 (masked) field
+    // PREEMPT_GPGPU_LEVEL_MASK = THREAD_GROUP_LEVEL, per render/compute engine.
+    if (fuse4 & LB_CFEG_WMTP_DISABLE) add_wa(&p, mmioBase + 0x580, 0x6, 0x2, true);
+    if (engineClass == LBLrcRenderClass) {
+        const bool preB0 = graphicsRevid < LB_GMD_REVID_B0;
+        if (preB0) {
+            // Wa_16020518922, Wa_14020013138, Wa_16020183090 (A0..B0).
+            add_wa(&p, 0x6210, 1u << 31 | 1u << 16 | 1u << 15, 1u << 31 | 1u << 16 | 1u << 15, false);
+            add_wa(&p, 0x62a8, 1u << 9 | 1u << 6, 1u << 9 | 1u << 6, true);
+            add_wa(&p, 0x5588, 1u << 10, 1u << 10, true);
+            add_wa(&p, LB_RENDER_RING_BASE + 0xc0, 1u << 13, 1u << 13, true);
+        }
+        add_wa(&p, 0x83a8, 1u << 13, 1u << 13, true);                    // Wa_14019386621
+        add_wa(&p, 0x7044, 1u << 5, 1u << 5, true);                      // Wa_14019877138
+        add_wa(&p, 0x7044, 1u << 10, 1u << 10, true);                    // Wa_14019988906
+        add_wa(&p, 0x7010, 1u << 14, 1u << 14, true);                    // Wa_18033852989
+        add_wa(&p, 0x6208, 1u << 5, 1u << 5, true);                      // Wa_14021567978
+        add_wa(&p, 0x5588, 1u << 10, 1u << 10, true);                    // Wa_14020756599
+        add_wa(&p, 0x6210, 1u << 16 | 1u << 15, 1u << 16 | 1u << 15, false);  // Wa_14021490052
+        add_wa(&p, 0x62a8, 1u << 9 | 1u << 6, 1u << 9 | 1u << 6, true);
+        add_wa(&p, 0x6204, 1u << 6, 1u << 6, true);                      // Wa_15016589081
+    }
+    for (uint32_t i = 0; i < p.count; ++i) p.rmwCount += p.masked[i] ? 0 : 1;
+    *plan = p;
+    return LBLrcOK;
+}
+
+extern "C" uint32_t lb_xe2_lrc_wa_job(const LBLrcWaPlan *plan, uint32_t engineClass, uint32_t readbackGgtt,
+                                     uint32_t *out, uint32_t capacity, uint32_t *dwords) {
+    if (!plan || !out || !dwords || capacity < LB_LRC_WA_JOB_MAX_DWORDS || plan->count > LB_LRC_WA_MAX ||
+        (engineClass != LBLrcRenderClass && engineClass != LBLrcComputeClass) || (readbackGgtt & 3))
+        return LBLrcInput;
+    uint32_t i = 0;
+    const uint32_t lri = plan->count - plan->rmwCount;
+    if (lri) {
+        out[i++] = LB_MI_LOAD_REGISTER_IMM | (2 * lri - 1);
+        for (uint32_t k = 0; k < plan->count; ++k) {
+            if (!plan->masked[k]) continue;
+            out[i++] = plan->offset[k];
+            out[i++] = (plan->clear[k] << 16) | plan->set[k];
+        }
+    }
+    if (plan->rmwCount) {
+        for (uint32_t k = 0; k < plan->count; ++k) {
+            if (plan->masked[k]) continue;
+            const uint32_t sequence[20] = {
+                LB_MI_LOAD_REGISTER_REG | LB_MI_LRR_DST_CS_MMIO, plan->offset[k], LB_CS_GPR0,
+                LB_MI_LOAD_REGISTER_IMM | (2 * 2 - 1) | LB_MI_LRI_LRM_CS_MMIO,
+                LB_CS_GPR1, plan->clear[k], LB_CS_GPR2, plan->set[k],
+                LB_MI_MATH8, alu(0x080, 0x20, 0x0), alu(0x480, 0x21, 0x1), alu(0x102, 0, 0),
+                alu(0x180, 0x0, 0x31), alu(0x080, 0x20, 0x0), alu(0x080, 0x21, 0x2), alu(0x103, 0, 0),
+                alu(0x180, 0x0, 0x31),
+                LB_MI_LOAD_REGISTER_REG | LB_MI_LRR_SRC_CS_MMIO, LB_CS_GPR0, plan->offset[k]};
+            for (uint32_t w : sequence) out[i++] = w;
+        }
+        const uint32_t reset[7] = {LB_MI_LOAD_REGISTER_IMM | (2 * 3 - 1) | LB_MI_LRI_LRM_CS_MMIO,
+                                   LB_CS_GPR0, 0, LB_CS_GPR1, 0, LB_CS_GPR2, 0};
+        for (uint32_t w : reset) out[i++] = w;
+    }
+    if (engineClass == LBLrcRenderClass)
+        for (const auto &state : kXe2SvgState) {
+            out[i] = state.instr | (state.dwords - 2);
+            for (uint32_t k = 1; k < state.dwords; ++k) out[i + k] = 0;
+            i += state.dwords;
+        }
+    if (readbackGgtt)
+        for (uint32_t k = 0; k < plan->count; ++k) {
+            out[i++] = LB_MI_STORE_REGISTER_MEM | LB_MI_SRM_USE_GGTT;
+            out[i++] = plan->offset[k];
+            out[i++] = readbackGgtt + 4 * k;
+            out[i++] = 0;
+        }
+    out[i++] = LB_MI_BATCH_BUFFER_END;
+    if (i & 1) out[i++] = LB_MI_NOOP;
+    *dwords = i;
     return LBLrcOK;
 }

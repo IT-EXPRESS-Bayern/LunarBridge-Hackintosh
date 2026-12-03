@@ -11,7 +11,7 @@
   "scope": "Hardware contracts of the Linux Arc 130V driver re-expressed as CPU-side plans for a macOS kernel extension. No Linux source file is vendored, no kernel module is loaded, and no Apple driver binary is read or redistributed.",
   "ported_modules": {
     "gpu-prototype/lb_xe2_pat.cpp": "Xe2 global MOCS table (xe2_mocs_table, get_entry_control, __init_mocs_table as multicast writes with steered readback), Lunar Lake PAT entry table, register offsets, ordered write plan and readback check, re-expressed as CPU data instead of MMIO calls; lb_xe2_pat_execute runs the graphics-GT plan over LBRegisterIO with the xe_gt_mcr.c STEER_SEMAPHORE lock and group 0 / instance 0 steered readback. lb_xe2_eu_wa_execute applies the graphics 20.04 DSS-steered engine workarounds of the first render/compute engine as xe_reg_sr_apply_mmio() does (masked SET or unicast-read RMW, multicast write) and reads each back through the first present DSS.",
-    "gpu-prototype/lb_lrc.cpp": "Xe2 render/compute LRC allocation layout, the set_offsets() register skeleton from xe2_rcs_offsets/xe2_xcs_offsets for RCS0 and CCS0-3, MI_STORE_DATA_IMM to GGTT and PPGTT (emit_store_imm_ggtt), engine enable writes for RCS0 and CCS0-3 with RCU_MODE CCS_ENABLE, the xe_ring_ops render/compute job sequence (lb_ring_job_emit: timestamp copy, PIPE_CONTROL invalidate and flushes, PPGTT batch start, PPHWSP seqno), context-image dword writes, ring control word, PPGTT root entry, first ring instruction and context descriptor, built into caller-owned memory.",
+    "gpu-prototype/lb_lrc.cpp": "Xe2 render/compute LRC allocation layout, the set_offsets() register skeleton from xe2_rcs_offsets/xe2_xcs_offsets for RCS0 and CCS0-3, MI_STORE_DATA_IMM to GGTT and PPGTT (emit_store_imm_ggtt), engine enable writes for RCS0 and CCS0-3 with RCU_MODE CCS_ENABLE, the xe_ring_ops render/compute job sequence (lb_ring_job_emit: timestamp copy, PIPE_CONTROL invalidate and flushes, PPGTT batch start, PPHWSP seqno), the emit_wa_job() context workaround program for 20.04 (lrc_was, WMTP lrc_setup, MI_MATH read-modify-write, Wa_14019789679 SVG state headers) with an optional GGTT batch start, context-image dword writes, ring control word, PPGTT root entry, first ring instruction and context descriptor, built into caller-owned memory.",
     "gpu-prototype/lb_ppgtt.cpp": "Xe2 five-level PPGTT tree (va_bits 48, vm_max_level 4) built from a caller-owned pool of DMA-mapped table pages: zeroed tables, write-back directory entries, staged 4 KiB leaves, the root entry the LRC publishes, and a translating walker plus a full structural check as the readback. lb_ppgtt_unbind clears present leaves for a rebind.",
     "gpu-prototype/lb_guc_load.cpp": "GuC firmware load sequence for the primary GT as one ordered step list: WOPCM partition write-and-verify, the 14 boot parameters, SHIM control with the Xe2 MOCS index, doorbell and ARAT setup, RSA through scratch registers or GGTT, the CSS-plus-uCode DMA to WOPCM 0x2000 with its completion poll, and the GUC_STATUS poll; plus the guc_load_done() classifier an evaluator for what a native executor observed, and lb_guc_load_execute, which runs the plan over LBRegisterIO callbacks only under a held forcewake lease with a register filter and bounded polls.",
     "gpu-prototype/lb_guc_ads.cpp": "Minimal GuC ADS (struct __guc_ads_blob and xe_guc_ads_populate_minimal): packed offsets of guc_ads, guc_policies and guc_gt_system_info, scheduler policies, an all-invalid engine mapping table, doorbells per SQIDI from DIST_DBS_POPULATED, the private-data area sized from the CSS header, and the GUC_CTL_ADS and GUC_CTL_LOG_PARAMS encodings of guc_ctl_ads_flags() and guc_ctl_log_params_flags() over a page of log state headers plus crash, debug and (reduced) capture sections. Engine-aware ADS (xe_guc_ads_populate): fill_engine_enable_masks, guc_mapping_table_init, guc_golden_lrc_init with xe_gt_lrc_size and xe_lrc_skip_size for graphics 20; regset, capture, WA KLV and USM areas left empty.",
@@ -294,6 +294,20 @@
             35
           ],
           "role": "descriptor addressing-mode field"
+        },
+        {
+          "pattern": "static const struct instr_state xe_hpg_svg_state[] = {",
+          "lines": [
+            1862
+          ],
+          "role": "SVG state table of Wa_14019789679"
+        },
+        {
+          "pattern": "instr = CMD_3DSTATE_DRAWING_RECTANGLE_FAST;",
+          "lines": [
+            1971
+          ],
+          "role": "Xe2 drawing rectangle replacement"
         }
       ]
     },
@@ -913,6 +927,47 @@
             549
           ],
           "role": "ROW_CHICKEN early EOT off on 20.01+"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"14019386621\")",
+          "lines": [
+            775,
+            830
+          ],
+          "role": "Xe2_LPG context workaround VF_SCRATCHPAD"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"14021490052\")",
+          "lines": [
+            811,
+            838,
+            861
+          ],
+          "role": "Xe2_LPG context workaround FF_MODE/VFLSKPD"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"15016589081\")",
+          "lines": [
+            820,
+            847
+          ],
+          "role": "Xe2_LPG context workaround CHICKEN_RASTER_1"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"14020756599\")",
+          "lines": [
+            806,
+            834
+          ],
+          "role": "Xe2_LPG context workaround WM_CHICKEN3"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"18033852989\")",
+          "lines": [
+            797,
+            855
+          ],
+          "role": "Xe2_LPG context workaround COMMON_SLICE_CHICKEN1"
         }
       ]
     },
@@ -1030,6 +1085,199 @@
             162
           ],
           "role": "MCR multicast write"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_gt.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_gt.c",
+      "bytes": 22268,
+      "sha256": "fc4082d164a662c7ee195edecb09ad64071c396b1a7b851a5eb9e7121229cb6a",
+      "license": "MIT",
+      "copyright": "Copyright © 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "*cs++ = MI_LOAD_REGISTER_IMM | MI_LRI_NUM_REGS(count);",
+          "lines": [
+            235
+          ],
+          "role": "one LRI with every masked or full context workaround"
+        },
+        {
+          "pattern": "val = entry->clr_bits << 16;",
+          "lines": [
+            242
+          ],
+          "role": "masked LRI value"
+        },
+        {
+          "pattern": "*cs++ = MI_LOAD_REGISTER_REG | MI_LRR_DST_CS_MMIO;",
+          "lines": [
+            263
+          ],
+          "role": "RMW: register into GPR0"
+        },
+        {
+          "pattern": "*cs++ = CS_ALU_INSTR_LOADINV(SRCB, REG1);",
+          "lines": [
+            276
+          ],
+          "role": "RMW: clear mask inverted"
+        },
+        {
+          "pattern": "*cs++ = MI_LOAD_REGISTER_REG | MI_LRR_SRC_CS_MMIO;",
+          "lines": [
+            284
+          ],
+          "role": "RMW: GPR0 back to the register"
+        },
+        {
+          "pattern": "cs = xe_lrc_emit_hwe_state_instructions(q, cs);",
+          "lines": [
+            303
+          ],
+          "role": "SVG state after the register writes"
+        },
+        {
+          "pattern": "xe_wa_process_lrc(hwe);",
+          "lines": [
+            329
+          ],
+          "role": "lrc_was into reg_lrc"
+        },
+        {
+          "pattern": "xe_hw_engine_setup_default_lrc_state(hwe);",
+          "lines": [
+            330
+          ],
+          "role": "lrc_setup into reg_lrc"
+        },
+        {
+          "pattern": "xe_tuning_process_lrc(hwe);",
+          "lines": [
+            331
+          ],
+          "role": "lrc_tunings into reg_lrc"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_tuning.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_tuning.c",
+      "bytes": 8109,
+      "sha256": "3b1d670395f30dfa7c957497a4facaf3723004e886bbbb7feae53deb7d172390",
+      "license": "MIT",
+      "copyright": "Copyright © 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "XE_RTP_RULES(GRAPHICS_VERSION(2001), ENGINE_CLASS(RENDER)),",
+          "lines": [
+            139
+          ],
+          "role": "the only Xe2 LRC tuning is 20.01, not 20.04"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/instructions/xe_gfxpipe_commands.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/instructions/xe_gfxpipe_commands.h",
+      "bytes": 8546,
+      "sha256": "0cff09eaa32b3aacb3c8dc937678b412f13ed7cc50708f99c03a958ac16ca9e7",
+      "license": "MIT",
+      "copyright": "Copyright © 2023 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "#define CMD_3DSTATE_DRAWING_RECTANGLE_FAST",
+          "lines": [
+            57
+          ],
+          "role": "Xe2 replacement header"
+        },
+        {
+          "pattern": "#define CMD_3DSTATE_VERTEX_ELEMENTS",
+          "lines": [
+            63
+          ],
+          "role": "3D pipeline header encoding"
+        },
+        {
+          "pattern": "#define GFXPIPE_3D_CMD(opcode, subopcode)",
+          "lines": [
+            35
+          ],
+          "role": "header layout"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/instructions/xe_alu_commands.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/instructions/xe_alu_commands.h",
+      "bytes": 2883,
+      "sha256": "0ded182f5e9970ca8804cd9f8e8481a5e578b70fc160e1ddb02bb2acc1b3aad6",
+      "license": "MIT",
+      "copyright": "Copyright © 2025 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "#define CS_ALU_OPCODE_LOADINV",
+          "lines": [
+            16
+          ],
+          "role": "LOADINV opcode 0x480"
+        },
+        {
+          "pattern": "#define CS_ALU_OPERAND_ACCU",
+          "lines": [
+            52
+          ],
+          "role": "ACCU operand 0x31"
+        },
+        {
+          "pattern": "#define CS_ALU_INSTR(opcode, op1, op2)",
+          "lines": [
+            58
+          ],
+          "role": "ALU dword layout"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_hw_engine.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_hw_engine.c",
+      "bytes": 30302,
+      "sha256": "d952a547c126ec45da4d1970e8dba74a6ed0a83a56d33f440a112ca6498e980c",
+      "license": "MIT",
+      "copyright": "Copyright © 2021 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "return xe_mmio_read32(&hwe->gt->mmio, XEHP_FUSE4) & CFEG_WMTP_DISABLE;",
+          "lines": [
+            366
+          ],
+          "role": "WMTP fuse"
+        },
+        {
+          "pattern": "PREEMPT_GPGPU_THREAD_GROUP_LEVEL)),",
+          "lines": [
+            398
+          ],
+          "role": "CS_CHICKEN1 thread-group preemption"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_wa_oob.rules",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_wa_oob.rules",
+      "bytes": 2749,
+      "sha256": "3307a1d73719e0acef9f032c327bc271adb376283dc1ad6371ea5f107efd34b3",
+      "license": "MIT",
+      "copyright": "Intel Corporation, see MIT SPDX header",
+      "citations": [
+        {
+          "pattern": "GRAPHICS_VERSION_RANGE(1270, 2004)",
+          "lines": [
+            49
+          ],
+          "role": "Wa_14019789679 covers 20.04"
         }
       ]
     }

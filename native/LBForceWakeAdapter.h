@@ -81,6 +81,12 @@ constexpr uint32_t LB_JOB_VALUE = 0x4c420005, LB_JOB_OFFSET = 0x400, LB_JOB_SEQN
 // seen, 6 value matches.
 constexpr uint32_t LB_CCS_VALUE = 0x4c420006, LB_CCS_OFFSET = 0x500, LB_CCS_CONTEXT_ID = 2;
 constexpr uint32_t LB_CCS_NONE = 0xffffffffu;
+// Then emit_wa_job() on the render context: the batch page, now the context
+// workaround program, runs as a privileged GGTT batch with seqno
+// LB_JOB_SEQNO + 1 and stores each register back to the remap page at
+// LB_LRC_WA_READBACK. Steps: 1 built, 2 scheduled, 3 seqno seen, 4 every
+// planned bit read back.
+constexpr uint32_t LB_LRC_WA_READBACK = 0x800;
 // LBSubmit: a client batch on the render context of a completed bring-up.
 // The client buffer is bound at LB_USER_VA (L0 slots 256..511 of the first
 // table, so at most LB_VM_MAX_BUFFER); its first dword starts the batch. One
@@ -142,6 +148,11 @@ struct LBGucBringup {
     // EU workaround run of the RCS reg_sr.
     uint32_t dssPerGroup, dssGroup, dssInstance, euReserved;
     LBPatRun euWa;
+    // Context workaround job: step, status, XEHP_FUSE4, batch dwords, entries,
+    // the read-back values, the planned offsets and the CT exchange.
+    uint32_t lrcWaStep, lrcWaStatus, fuse4, lrcWaDwords, lrcWaCount, lrcWaReserved;
+    uint32_t lrcWaReadback[LB_LRC_WA_MAX], lrcWaOffset[LB_LRC_WA_MAX];
+    LBGucCtExchange lrcWaExchange;
 };
 
 class LBForceWakeAdapter {
@@ -172,6 +183,8 @@ class LBForceWakeAdapter {
     void runBatchJob(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
                      uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out);
     void runComputeJob(uint8_t *buffer, const LBGucBuffers &r, LBGucBringup *out);
+    void runWaJob(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
+                  uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out);
     uint32_t _graphicsRevid = 0;
     uint32_t _engineBase = LB_RENDER_RING_BASE;
     uint32_t _euSteer = 0;

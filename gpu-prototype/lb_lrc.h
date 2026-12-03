@@ -142,12 +142,15 @@ constexpr uint32_t LB_RING_JOB_MAX_DWORDS = 48;
 // Wa_16020292621 covers graphics 20.04 steps A0 up to B0; GMD revid 4 is B0.
 constexpr uint32_t LB_GMD_REVID_B0 = 4;
 
+// LBRingJob flags: job->ring_ops_flush_tlb after a rebind, and a batch in
+// the GGTT as a kernel queue without a VM emits it (no PPGTT bit: privileged).
+constexpr uint32_t LB_RING_JOB_FLUSH_TLB = 1u << 0, LB_RING_JOB_GGTT_BATCH = 1u << 1;
 struct LBRingJob {
     uint32_t engineClass;    // LBLrcRenderClass or LBLrcComputeClass
     uint32_t pphwspGgtt;     // the context's PPHWSP: seqno, start seqno, timestamp
-    uint64_t batchAddress;   // PPGTT address of the first batch dword
+    uint64_t batchAddress;   // PPGTT (or GGTT) address of the first batch dword
     uint32_t seqno;
-    uint32_t flushTlb;       // job->ring_ops_flush_tlb after a rebind
+    uint32_t flags;          // LB_RING_JOB_*
     uint32_t graphicsRevid;  // GMD_ID revid, for Wa_16020292621
     uint32_t mmioBase;       // engine ring base, for RING_NOPID
 };
@@ -271,6 +274,31 @@ LNL_API uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
 // below B0, the RING_NOPID post-sync workaround. *dwords is even.
 LNL_API uint32_t lb_ring_job_emit(const LBRingJob *job, uint32_t *out, uint32_t capacity,
                                  uint32_t *dwords);
+// emit_wa_job() (xe_gt.c) for graphics 20.04: one MI_LOAD_REGISTER_IMM with
+// every masked context workaround, an MI_MATH read-modify-write for each
+// plain one, then the SVG state headers of Wa_14019789679 on render. The plan
+// holds the reg_lrc entries of lrc_was (xe_wa.c) and lrc_setup
+// (xe_hw_engine.c, WMTP when XEHP_FUSE4 CFEG_WMTP_DISABLE is set), sorted by
+// offset as the reg_sr xarray iterates them; xe_tuning has none for 20.04.
+// readbackGgtt != 0 appends one GGTT MI_STORE_REGISTER_MEM per entry (own
+// verification, valid only in a privileged batch); then MI_BATCH_BUFFER_END.
+constexpr uint32_t LB_LRC_WA_MAX = 10;
+constexpr uint32_t LB_XE2_SVG_STATES = 50, LB_XE2_SVG_DWORDS = 322;
+constexpr uint32_t LB_LRC_WA_JOB_MAX_DWORDS =
+    1 + 2 * LB_LRC_WA_MAX + 20 * LB_LRC_WA_MAX + 7 + LB_XE2_SVG_DWORDS + 4 * LB_LRC_WA_MAX + 2;
+constexpr uint32_t LB_XEHP_FUSE4 = 0x9114, LB_CFEG_WMTP_DISABLE = 1u << 20;
+constexpr uint32_t LB_MI_LOAD_REGISTER_REG = (0x2au << 23) | (3 - 2);
+constexpr uint32_t LB_MI_LRR_DST_CS_MMIO = 1u << 19, LB_MI_LRR_SRC_CS_MMIO = 1u << 18;
+constexpr uint32_t LB_MI_MATH8 = (0x1au << 23) | (9 - 2);
+constexpr uint32_t LB_CS_GPR0 = 0x600, LB_CS_GPR1 = 0x608, LB_CS_GPR2 = 0x610;
+struct LBLrcWaPlan {
+    uint32_t count, rmwCount;
+    uint32_t offset[LB_LRC_WA_MAX], clear[LB_LRC_WA_MAX], set[LB_LRC_WA_MAX], masked[LB_LRC_WA_MAX];
+};
+LNL_API uint32_t lb_xe2_lrc_wa_plan(uint32_t engineClass, uint32_t mmioBase, uint32_t graphicsRevid,
+                                   uint32_t fuse4, LBLrcWaPlan *plan);
+LNL_API uint32_t lb_xe2_lrc_wa_job(const LBLrcWaPlan *plan, uint32_t engineClass, uint32_t readbackGgtt,
+                                  uint32_t *out, uint32_t capacity, uint32_t *dwords);
 // The same store through the context's PPGTT (MI_SDI_GGTT clear): a 48-bit
 // canonical-low virtual address, dword aligned.
 LNL_API uint32_t lb_mi_store_dword_ppgtt(uint64_t gpuAddress, uint32_t value,

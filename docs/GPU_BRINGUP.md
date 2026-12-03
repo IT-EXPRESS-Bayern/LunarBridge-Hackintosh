@@ -206,6 +206,25 @@ PPGTT (`xe2_xcs_offsets`, Kontext-ID 2, GuC-Klasse Compute, logische Maske
 5 Seqno gesehen, 6 Wert stimmt. `LBComputeJobCompleted` heißt: die
 Compute-Engine führt Arbeit aus dem eigenen Adressraum aus.
 
+Vor dem Compute-Job läuft auf dem Render-Kontext das Programm aus
+`emit_wa_job()` (`xe_gt.c`): eine `MI_LOAD_REGISTER_IMM` mit allen maskierten
+Kontext-Workarounds aus `lrc_was` für 20.04 (Wa_14019386621 `VF_SCRATCHPAD`,
+Wa_14019877138/14019988906 `XEHP_PSS_CHICKEN`, Wa_18033852989
+`COMMON_SLICE_CHICKEN1`, Wa_14021567978 `CHICKEN_RASTER_2`, Wa_14020756599
+`WM_CHICKEN3`, Wa_14021490052 `VFLSKPD`, Wa_15016589081 `CHICKEN_RASTER_1`;
+unterhalb von B0 zusätzlich `INSTPM` und das Bit 31 von `FF_MODE`), ein
+`MI_MATH`-Read-Modify-Write für `FF_MODE`, `CS_CHICKEN1` Thread-Group-
+Preemption falls `XEHP_FUSE4` `CFEG_WMTP_DISABLE` gesetzt ist, und die 50
+SVG-State-Header von Wa_14019789679 (322 Dwords, `DRAWING_RECTANGLE_FAST`).
+`xe_tuning.c` hat für 20.04 keine LRC-Einträge. Der Batch liegt in der
+Batch-Seite und startet ohne PPGTT-Bit aus dem GGTT, also privilegiert wie
+eine Kernel-Queue; zur Prüfung speichert er jedes Register per
+`MI_STORE_REGISTER_MEM` an `remap + 0x800`. `LBLrcWaStep`: 1 gebaut,
+2 eingeplant, 3 Seqno gesehen, 4 alle Bits zurückgelesen
+(`LBContextWorkaroundsVerified`). Weil Selector 4 denselben Kontext nutzt,
+erben alle Client-Batches diesen Zustand; ein Default-LRC für weitere Kontexte
+folgt noch.
+
 Danach bleibt die Render-Queue für Selector 4 (`LBSubmit`) stehen: Kontext,
 Ring-Tail, nächste Seqno und TLB-Seqno liegen im Adapter. Jeder Aufruf bindet
 die DMA-Seiten des Client-Puffers an `0x1_0010_0000` (L0-Slots 256 bis 511,
@@ -230,7 +249,8 @@ WA = DUAL_QUEUE, sobald Compute-Engines gefust sind; SLPC bleibt aus, weil keine
 GuC-Leistungssteuerung gestartet wird. Die EU-/LSC-Workarounds (`ROW_CHICKEN*`,
 `LSC_CHICKEN_BIT_0*`, `TDL_TSL_CHICKEN`, `HALF_SLICE_CHICKEN7`) betreffen
 Shader-Ausführung, liegen auf DSS-gesteuerten MCR-Registern und folgen mit dem
-Compute-Schritt; ebenso die LRC-Workarounds und Default-LRCs.
+Compute-Schritt; die LRC-Workarounds laufen als eigener Job (unten), Default-LRCs
+fehlen noch.
 
 Vor der GGTT-Bindung und dem ersten GuC-Ladevorgang wird wie in `xe_mocs_init()`
 die globale MOCS-Tabelle geschrieben (Stufe 25): 16 Register ab `0x4000` per
@@ -270,7 +290,9 @@ vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
 `LBBatchJobCompleted`, `LBCCSInstance`, `LBCCSMIMode`, `LBCCSStep`, `LBCCSStatus`,
 `LBCCSSeqno`, `LBCCSValue`, `LBCCSElapsedUs`, `LBCCSContextDescriptor`, `LBCCSExchanges`,
 `LBComputeJobCompleted`, `LBDSSPerGroup`, `LBDSSSteering`, `LBEUWorkarounds`,
-`LBEUWorkaroundsVerified`, `LBUserSubmitCount`, `LBUserSubmitStep`,
+`LBEUWorkaroundsVerified`, `LBFuse4`, `LBLrcWaStep`, `LBLrcWaStatus`,
+`LBLrcWaDwords`, `LBLrcWaOffsets`, `LBLrcWaReadback`, `LBLrcWaExchange`,
+`LBContextWorkaroundsVerified`, `LBUserSubmitCount`, `LBUserSubmitStep`,
 `LBUserSubmitStatus`, `LBUserSubmitPages`, `LBUserSubmitSeqno`,
 `LBUserSubmitObservedSeqno`, `LBUserSubmitStartSeqno`, `LBUserSubmitElapsedUs`,
 `LBUserSubmitRingTail`, `LBUserSubmitTLBSeqno`, `LBUserSubmitPinned`,

@@ -751,8 +751,8 @@ def findings(record: dict) -> list[dict]:
             'CT round-trip, GuC reset, RCS0 enable, reload with the engine-aware ADS, and the first '
             'GuC-scheduled MI_STORE_DATA_IMM after MOCS and the CS workarounds, followed by one store '
             'through a driver-built PPGTT tree, a rebind with GuC TLB invalidation and a second '
-            'submission and one batch-buffer job on RCS0 and CCS, with the DSS-steered EU workarounds, then one client batch '
-            'through LBSubmit; then LRC workarounds and default LRCs')
+            'submission and one batch-buffer job on RCS0 and CCS, with the DSS-steered EU workarounds and the context workaround job, '
+            'then one client batch through LBSubmit; then default LRCs and interrupts')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):
