@@ -20,6 +20,34 @@ def command(args):
     except subprocess.TimeoutExpired: return 124, b''
     return proc.returncode, proc.stdout
 
+CT_EXCHANGE_FIELDS = ('abi', 'structBytes', 'result', 'fence', 'h2gHead', 'h2gTail', 'g2hHead',
+                      'g2hTail', 'descStatus', 'messages', 'replyHeader', 'ctResult')
+
+
+def decode_hwconfig(data):
+    """KLV walk of xe_guc_hwconfig_dump(): key, length in dwords, values."""
+    words = [int.from_bytes(data[i:i + 4], 'little') for i in range(0, len(data) - len(data) % 4, 4)]
+    entries, index = [], 0
+    while index + 3 <= len(words):
+        key, length = words[index], words[index + 1]
+        index += 2
+        values = words[index:index + length]
+        entries.append({'key': key, 'values': values, 'truncated': len(values) < length})
+        index += length
+    return {'entries': entries, 'trailing_bytes': max(0, len(words) - index) * 4 + len(data) % 4}
+
+
+def decode_properties(properties):
+    """Readable views of the raw bring-up blobs; the raw hex stays in the report."""
+    raw = properties.get('LBGuCHwconfig')
+    if isinstance(raw, bytes): properties['LBGuCHwconfigDecoded'] = decode_hwconfig(raw)
+    raw = properties.get('LBGuCCTExchange')
+    if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
+        properties['LBGuCCTExchangeDecoded'] = {
+            name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    return properties
+
+
 def filtered_registry(nodes):
     result = []
     if isinstance(nodes, list):
@@ -42,9 +70,10 @@ def filtered_registry(nodes):
                    'LBGuCCTRoundtrip', 'LBGuCCTExchange',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
+        properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and
+                                        isinstance(value, (bool, int, str, bytes))})
         properties = {key: value.hex() if isinstance(value, bytes) else value
-                      for key, value in nodes.items() if key in allowed and
-                      isinstance(value, (bool, int, str, bytes))}
+                      for key, value in properties.items()}
         if properties: result.append(properties)
         result.extend(filtered_registry(nodes.get('IORegistryEntryChildren', [])))
     return result
