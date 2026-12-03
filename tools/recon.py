@@ -63,7 +63,8 @@ LIBRARY_SOURCES = ('gpu-prototype/lb_gpu_memory.cpp', 'gpu-prototype/lb_ggtt_pla
                    'gpu-prototype/lb_arc_interface.cpp', 'gpu-prototype/lb_xe2_pat.cpp',
                    'gpu-prototype/lb_lrc.cpp', 'gpu-prototype/lb_ppgtt.cpp',
                    'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp',
-                   'gpu-prototype/lb_forcewake.cpp', 'gpu-prototype/lb_guc_ads.cpp')
+                   'gpu-prototype/lb_forcewake.cpp', 'gpu-prototype/lb_guc_ads.cpp',
+                   'gpu-prototype/lb_guc_mmio.cpp')
 # The host-test library: the same modules plus the IOKit-facing code behind its
 # fake adapters. Mirrors gpu-prototype/build_gpu.py without the Windows entry.
 HOST_SOURCES = ('gpu-prototype/lnl_platform.cpp', 'gpu-prototype/lb_diagnostics.cpp',
@@ -72,7 +73,7 @@ HOST_SOURCES = ('gpu-prototype/lnl_platform.cpp', 'gpu-prototype/lb_diagnostics.
                 'gpu-prototype/lb_ppgtt.cpp', 'gpu-prototype/lb_arc_interface.cpp',
                 'gpu-prototype/lb_guc_transport.cpp',
                 'gpu-prototype/lb_guc_scheduler.cpp', 'gpu-prototype/lb_guc_firmware.cpp',
-                'gpu-prototype/lb_guc_load.cpp', 'gpu-prototype/lb_guc_ads.cpp', 'gpu-prototype/lb_forcewake.cpp', 'native/LBDMAContext.cpp',
+                'gpu-prototype/lb_guc_load.cpp', 'gpu-prototype/lb_guc_ads.cpp', 'gpu-prototype/lb_guc_mmio.cpp', 'gpu-prototype/lb_forcewake.cpp', 'native/LBDMAContext.cpp',
                 'native/LBDMAQuarantine.cpp', 'tests/dma_adapter_fake.cpp',
                 'native/LBForceWakeAdapter.cpp', 'tests/forcewake_adapter_fake.cpp')
 HOST_DEFINES = ('-DLB_DMA_HOST_TEST', '-DLB_FORCEWAKE_HOST_TEST')
@@ -127,9 +128,9 @@ PORT_COVERAGE = {
                   'the handshake stays behind the opt-in probe and is unqualified'),
     'guc': (('gpu-prototype/lb_guc_transport.cpp', 'gpu-prototype/lb_guc_scheduler.cpp',
              'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp',
-             'gpu-prototype/lb_guc_ads.cpp'),
-            'the opt-in kext bring-up binds image, minimal ADS and log buffer and runs the '
-            'load executor; no target run has reported it and no firmware has authenticated'),
+             'gpu-prototype/lb_guc_ads.cpp', 'gpu-prototype/lb_guc_mmio.cpp'),
+            'the opt-in kext bring-up binds image, minimal ADS, log and CT buffers, runs the '
+            'load executor and registers CT over MMIO; no target run has reported it'),
     'userclient': (('native/LunarBridgeDriver.cpp', 'gpu-prototype/lb_arc_interface.cpp',
                     'tools/abi_dispatch.py', 'tools/abi_callsite.py'),
                    'our own selector table satisfies the published validation contract; the '
@@ -745,8 +746,9 @@ def findings(record: dict) -> list[dict]:
             {'coverage': coverage,
              'guc_firmware_version': (extract['facts'].get('guc', {})
                                       .get('lunarlake_guc_version', {}).get('value'))},
-            'order: a target run with --guc-load for the first PAT, GGTT, GuC status and '
-            'log-state readback, then CT buffer registration, then hwconfig and the full ADS')
+            'order: a target run with --guc-load for the first PAT, GGTT, GuC status, CT and '
+            'log-state readback, then the hwconfig query, the full ADS and a polled H2G/G2H '
+            'round trip')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):

@@ -59,7 +59,8 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
     // the PAT readback and steering semaphore while a PAT run holds the wake.
     const bool pat = _patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset));
     const bool guc = _gucWindow &&
-        (lb_guc_load_register_allowed(offset) || offset == LB_GGTT_VF_CAP_REG ||
+        (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
+         offset == LB_GGTT_VF_CAP_REG ||
          offset == LB_GUC_DIST_DBS_POPULATED);
     if (!value || (offset != 0xd8c && offset != 0x380d8c &&
                    offset != LB_FW_CONTROL && offset != LB_FW_ACK && !pat && !guc) ||
@@ -83,7 +84,7 @@ bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
         ((offset == LB_PAT_STEER_SEMAPHORE && value == 1) ||
          (offset == LB_PAT_MCR_SELECTOR && value == LB_PAT_MCR_MULTICAST) || LBPatOffset(offset));
     const bool guc = _gucWindow &&
-        (lb_guc_load_register_allowed(offset) ||
+        (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
          (offset == LB_GGTT_WA_GMD_ID && value == 0) ||
          (offset == LB_GGTT_TLB_INV_DESC1 && value == LB_GGTT_TLB_INV_DESC1_INVALIDATE) ||
          (offset == LB_GGTT_TLB_INV_DESC0 && value == LB_GGTT_TLB_INV_DESC0_VALID));
@@ -256,7 +257,7 @@ bool LBForceWakeAdapter::open(IOPCIDevice *pci, IOService *owner, uint64_t minim
 
 void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LBGgttBinding *binding,
                                     uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset,
-                                    uint32_t logOffset, const LBGucAdsLayout *ads, LBGucLoadPlan *scratch,
+                                    uint32_t logOffset, uint32_t ctOffset, const LBGucAdsLayout *ads, LBGucLoadPlan *scratch,
                                     LBGucBringup *out) {
     if (!out) return;
     *out = {};
@@ -332,14 +333,20 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             out->stage = LBBringupLoad;
             out->status = lb_guc_load_execute(scratch, &_wake, &callbacks, &out->load, sizeof(out->load));
         }
+        // xe_guc_enable_communication() without IRQ setup: G2H stays polled.
+        if (out->stage == LBBringupLoad && out->status == LBGucLoadOK) {
+            out->stage = LBBringupCt;
+            out->ctGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + ctOffset);
+            out->status = lb_guc_ct_enable(&_wake, &callbacks, out->ctGgtt, &out->ct, sizeof(out->ct));
+        }
         _gucWindow = false;
     }
-    const bool reached = out->stage == LBBringupLoad && out->status == LBGucLoadOK;
+    const bool reached = out->stage == LBBringupCt && out->status == LBGucMmioOK;
     // Release is mandatory whenever a request may have been written.
     if (_wake.owned) {
         const uint32_t released = lb_forcewake_put(&_wake, &callbacks);
         if (released != LBWakeOK) { out->stage = LBBringupRelease; out->status = released; }
     }
-    if (reached && out->stage == LBBringupLoad) out->stage = LBBringupDone;
+    if (reached && out->stage == LBBringupCt) out->stage = LBBringupDone;
     closeMapping(); update();
 }

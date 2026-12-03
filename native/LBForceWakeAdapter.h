@@ -12,6 +12,7 @@
 #include "../gpu-prototype/lb_ggtt_plan.h"
 #include "../gpu-prototype/lb_guc_load.h"
 #include "../gpu-prototype/lb_guc_ads.h"
+#include "../gpu-prototype/lb_guc_mmio.h"
 #include "../gpu-prototype/lb_diagnostics.h"
 
 // A sleepable service lock serializes all calls. This adapter owns the BAR
@@ -23,13 +24,14 @@
 enum LBBringupStage : uint32_t {
     LBBringupNone = 0, LBBringupOpen = 1, LBBringupPreflight = 2, LBBringupIdentity = 3,
     LBBringupWake = 4, LBBringupPat = 5, LBBringupGgtt = 6, LBBringupLoadPlan = 7,
-    LBBringupLoad = 8, LBBringupRelease = 9, LBBringupDone = 10
+    LBBringupLoad = 8, LBBringupRelease = 9, LBBringupDone = 10, LBBringupCt = 11
 };
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
-    uint32_t adsGgtt, doorbellsPopulated, logGgtt, reserved;
+    uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
     LBGgttRun ggtt;
     LBGucLoadRun load;
+    LBGucCtRun ct;
 };
 
 class LBForceWakeAdapter {
@@ -68,10 +70,12 @@ public:
                 bool programPat = false);
     uint32_t reset();
     // One session after sample(): wake, PAT, GGTT bind of the mapped buffer
-    // (firmware image, the ADS at adsOffset, the zeroed log at logOffset),
-    // minimal ADS, GuC load, release. Binding and plan scratch live on the heap.
+    // (firmware image, the ADS at adsOffset, the zeroed log at logOffset and
+    // CT buffer at ctOffset), minimal ADS, GuC load, CT registration, release.
+    // Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
-                    uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset, uint32_t logOffset,
+                    uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset,
+                    uint32_t logOffset, uint32_t ctOffset,
                     const LBGucAdsLayout *ads, LBGucLoadPlan *scratch, LBGucBringup *out);
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }

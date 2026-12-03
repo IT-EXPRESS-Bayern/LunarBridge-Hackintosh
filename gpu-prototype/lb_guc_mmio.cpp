@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright 2026 IT-EXPRESS Bayern and LunarBridge contributors.
+// Values and order from Intel MIT source (Linux v6.17 Xe); see lb_guc_mmio.h.
+#include "lb_guc_mmio.h"
+
+namespace {
+constexpr uint32_t kPollUs = 10;
+uint32_t type_of(uint32_t header) { return (header & LB_HXG_TYPE_MASK) >> LB_HXG_TYPE_SHIFT; }
+uint32_t request_header(uint32_t action) {
+    return (LB_HXG_TYPE_REQUEST << LB_HXG_TYPE_SHIFT) | (action & 0xffff);
+}
+// __xe_mmio_wait32 with a fixed poll step; one last read after the deadline.
+uint32_t wait(const LBRegisterIO *io, uint32_t reg, uint32_t mask, uint32_t value,
+              uint32_t timeoutUs, uint32_t *last) {
+    const uint64_t begin = io->nowUs(io->context);
+    for (;;) {
+        if (!io->read32(io->context, reg, last)) return LBGucMmioIO;
+        if ((*last & mask) == value) return LBGucMmioOK;
+        if (io->nowUs(io->context) - begin >= timeoutUs) break;
+        if (!io->sleepUs(io->context, kPollUs)) return LBGucMmioIO;
+    }
+    if (!io->read32(io->context, reg, last)) return LBGucMmioIO;
+    return (*last & mask) == value ? LBGucMmioOK : LBGucMmioTimeout;
+}
+uint32_t self_cfg(const LBForceWakeState *wake, const LBRegisterIO *io, uint32_t key,
+                  uint32_t len, uint64_t value, LBGucCtRun *run) {
+    const uint32_t request[4] = {request_header(LB_GUC_ACTION_SELF_CFG), (key << 16) | len,
+                                 uint32_t(value), uint32_t(value >> 32)};
+    uint32_t accepted = 0;
+    const uint32_t status = lb_guc_mmio_send(wake, io, request, 4, run, &accepted);
+    // guc_self_cfg(): exactly one KLV must be accepted.
+    return status != LBGucMmioOK ? status : accepted == 1 ? LBGucMmioOK : LBGucMmioUnexpectedData;
+}
+}
+
+extern "C" int lb_guc_mmio_register_allowed(uint32_t offset) {
+    return (offset >= LB_GUC_VF_SW_FLAG0 && offset < LB_GUC_VF_SW_FLAG0 + 4 * LB_GUC_VF_SW_FLAG_COUNT &&
+            !(offset & 3)) || offset == LB_GUC_HOST_INTERRUPT || offset == LB_GUC_SOFT_SCRATCH15;
+}
+
+extern "C" uint32_t lb_guc_mmio_send(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                     const uint32_t *request, uint32_t dwords,
+                                     LBGucCtRun *run, uint32_t *data0) {
+    if (!io || !io->read32 || !io->write32 || !io->sleepUs || !io->nowUs || !request || !run ||
+        !data0 || !dwords || dwords > LB_GUC_VF_SW_FLAG_COUNT || (request[0] & LB_HXG_ORIGIN) ||
+        type_of(request[0]) != LB_HXG_TYPE_REQUEST)
+        return LBGucMmioBadInput;
+    if (!lb_forcewake_held(wake)) return LBGucMmioNotAwake;
+    const uint32_t reply = LB_GUC_VF_SW_FLAG0;
+    bool lost = false;
+    uint32_t retries = 0, header = 0, status;
+    run->sends++;
+    for (;;) {
+        for (uint32_t i = 0; i < dwords; i++)
+            if (!io->write32(io->context, LB_GUC_VF_SW_FLAG0 + 4 * i, request[i])) return LBGucMmioIO;
+        uint32_t flush;
+        if (!io->read32(io->context, LB_GUC_VF_SW_FLAG0 + 4 * (LB_GUC_VF_SW_FLAG_COUNT - 1), &flush) ||
+            !io->write32(io->context, LB_GUC_HOST_INTERRUPT, 0))
+            return LBGucMmioIO;
+        status = wait(io, reply, LB_HXG_ORIGIN, LB_HXG_ORIGIN, LB_GUC_MMIO_REPLY_US, &header);
+        run->replyHeader = header;
+        if (status == LBGucMmioTimeout && !header && !lost) { lost = true; run->lost++; continue; }
+        if (status != LBGucMmioOK) return status;
+        if (!io->read32(io->context, reply, &header)) return LBGucMmioIO;
+        run->replyHeader = header;
+        if (type_of(header) == LB_HXG_TYPE_BUSY) {
+            // SUCCESS and FAILURE differ in one bit; the shared bits mark the final reply.
+            const uint32_t mask = (LB_HXG_TYPE_SUCCESS & LB_HXG_TYPE_FAILURE) << LB_HXG_TYPE_SHIFT;
+            status = wait(io, reply, mask, mask, LB_GUC_MMIO_BUSY_US, &header);
+            run->replyHeader = header;
+            if (!(header & LB_HXG_ORIGIN)) return LBGucMmioProtocol;
+            if (status == LBGucMmioTimeout)
+                return type_of(header) == LB_HXG_TYPE_BUSY ? LBGucMmioTimeout : LBGucMmioProtocol;
+            if (status != LBGucMmioOK) return status;
+        }
+        if (type_of(header) != LB_HXG_TYPE_RETRY) break;
+        // Linux retries without bound; this port stops after a fixed count.
+        run->retries++;
+        if (++retries > LB_GUC_MMIO_MAX_RETRIES) return LBGucMmioRetries;
+    }
+    if (type_of(header) == LB_HXG_TYPE_FAILURE) {
+        run->hint = (header >> 16) & 0xfff;
+        run->error = header & 0xffff;
+        return LBGucMmioFailure;
+    }
+    if (type_of(header) != LB_HXG_TYPE_SUCCESS) return LBGucMmioProtocol;
+    *data0 = header & LB_HXG_AUX_MASK;
+    return LBGucMmioOK;
+}
+
+extern "C" uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                     uint32_t ctGgtt, LBGucCtRun *run, uint32_t runBytes) {
+    if (!run || runBytes < sizeof(*run)) return LBGucMmioBadInput;
+    *run = {};
+    run->abi = LB_GUC_MMIO_ABI;
+    run->structBytes = sizeof(*run);
+    if ((ctGgtt & 0xfff) || uint64_t(ctGgtt) + LB_CT_BYTES > (uint64_t(1) << 32))
+        return run->result = LBGucMmioBadInput;
+    // guc_ct_ctb_h2g_register(), guc_ct_ctb_g2h_register(), guc_ct_control_toggle().
+    const struct { uint32_t key, len, value; } steps[6] = {
+        {LB_KLV_H2G_CTB_DESC, 2, ctGgtt},
+        {LB_KLV_H2G_CTB_ADDR, 2, ctGgtt + 2 * LB_CT_DESC_BYTES},
+        {LB_KLV_H2G_CTB_SIZE, 1, LB_CT_H2G_BYTES},
+        {LB_KLV_G2H_CTB_DESC, 2, ctGgtt + LB_CT_DESC_BYTES},
+        {LB_KLV_G2H_CTB_ADDR, 2, ctGgtt + 2 * LB_CT_DESC_BYTES + LB_CT_H2G_BYTES},
+        {LB_KLV_G2H_CTB_SIZE, 1, LB_CT_G2H_BYTES},
+    };
+    for (uint32_t i = 0; i < 6; i++) {
+        run->step = i + 1;
+        const uint32_t status = self_cfg(wake, io, steps[i].key, steps[i].len, steps[i].value, run);
+        if (status != LBGucMmioOK) return run->result = status;
+    }
+    run->step = 7;
+    const uint32_t control[2] = {request_header(LB_GUC_ACTION_CONTROL_CTB), LB_GUC_CTB_CONTROL_ENABLE};
+    uint32_t data0 = 0;
+    uint32_t status = lb_guc_mmio_send(wake, io, control, 2, run, &data0);
+    if (status == LBGucMmioOK && data0) status = LBGucMmioUnexpectedData;
+    if (status != LBGucMmioOK) return run->result = status;
+    // guc_handle_mmio_msg(): report and clear early exception/crash-dump notices.
+    run->step = 8;
+    if (!io->read32(io->context, LB_GUC_SOFT_SCRATCH15, &run->scratch15) ||
+        !io->write32(io->context, LB_GUC_SOFT_SCRATCH15, 0))
+        return run->result = LBGucMmioIO;
+    run->scratch15 &= LB_GUC_RECV_MSG_EXCEPTION | LB_GUC_RECV_MSG_CRASH_DUMP_POSTED;
+    run->step = 0;
+    return run->result = LBGucMmioOK;
+}

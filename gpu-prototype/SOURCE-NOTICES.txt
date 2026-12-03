@@ -44,7 +44,10 @@ and MCR steering for the PAT executor, Copyright 2022 Intel), xe_guc_ads.c
 with xe_guc_fwif.h and abi/guc_capture_abi.h (ADS layout and minimal
 population for lb_guc_ads.cpp, Copyright 2022-2024 Intel), xe_guc_log.c/.h
 with xe_guc.c (log buffer layout and LOG_PARAMS encoding, Copyright 2022
-Intel), xe_lrc.c with regs/xe_lrc_layout.h and regs/xe_engine_regs.h
+Intel), xe_guc.c, xe_guc_ct.c, xe_mmio.c with abi/guc_messages_abi.h,
+abi/guc_actions_abi.h, abi/guc_klvs_abi.h and abi/guc_communication_ctb_abi.h
+(MMIO HXG request protocol and CT buffer registration for lb_guc_mmio.cpp,
+Copyright 2014-2022 Intel), xe_lrc.c with regs/xe_lrc_layout.h and regs/xe_engine_regs.h
 (context allocation layout, image dword offsets, ring and context-control
 encodings, descriptor bits,
 Copyright 2021-2024 Intel), instructions/xe_mi_commands.h and
