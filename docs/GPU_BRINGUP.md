@@ -49,9 +49,16 @@ Ablauf in genau einer Sitzung unter dem gehaltenen Haupt-GT-Wake:
 6. Forcewake immer freigeben, Mapping schließen.
 
 Von den 14 Bootparametern sind wie in `guc_init_params()` für den ersten Lauf
-`DEBUG = GUC_LOG_DISABLED` und `DEVID = 0x64a0 << 16 | Revision` gesetzt;
-`LOG_PARAMS`, `ADS`, `FEATURE` und `WA` bleiben null, bis Log-Puffer und ADS
-existieren. Ein
+`DEBUG = GUC_LOG_DISABLED`, `DEVID = 0x64a0 << 16 | Revision` und `ADS`
+gesetzt; `LOG_PARAMS`, `FEATURE` und `WA` bleiben null. Die ADS liegt im selben
+DMA-Puffer direkt hinter dem Image (nächste Seite) und wird wie
+`xe_guc_ads_populate_minimal()` gefüllt (`lb_guc_ads.*`): Scheduler-Policies
+(`dpc_promote_time` 500000 µs, 15 Work-Items, gültig), Mapping-Tabelle komplett
+ungültig (32), Doorbells pro SQIDI aus `DIST_DBS_POPULATED` (`0xd08`, unter dem
+Wake gelesen) und die Zeiger auf Policies, System-Info und den privaten
+Firmwarebereich (Größe aus dem CSS-Header). Die gepackten Strukturoffsets aus
+`xe_guc_fwif.h`/`abi/guc_capture_abi.h` wurden gegen eine kompilierte Kopie der
+Upstream-Strukturen geprüft (`__guc_ads_blob` ohne Endteil = 21820 Bytes). Ein
 erfolgreicher RSA-Check und uCode-Start ist an `LBGuCBootrom`/`LBGuCUkernel`
 ablesbar, auch wenn der uKernel danach mangels ADS mit einem Fehlercode stehen
 bleibt. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und

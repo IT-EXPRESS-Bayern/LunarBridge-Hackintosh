@@ -40,7 +40,9 @@ lb_xe2_pat.cpp and lb_lrc.cpp are the first modules whose hardware contracts
 are ported, not merely referenced. Their values come from MIT-licensed Intel
 sources at the same pin: xe_pat.c (PAT entry encoding, table, register offsets
 and programming order, Copyright 2023 Intel), xe_gt_mcr.c (STEER_SEMAPHORE lock
-and MCR steering for the PAT executor, Copyright 2022 Intel), xe_lrc.c with
+and MCR steering for the PAT executor, Copyright 2022 Intel), xe_guc_ads.c
+with xe_guc_fwif.h and abi/guc_capture_abi.h (ADS layout and minimal
+population for lb_guc_ads.cpp, Copyright 2022-2024 Intel), xe_lrc.c with
 regs/xe_lrc_layout.h and regs/xe_engine_regs.h (context allocation layout,
 image dword offsets, ring and context-control encodings, descriptor bits,
 Copyright 2021-2024 Intel), instructions/xe_mi_commands.h and

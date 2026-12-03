@@ -63,7 +63,7 @@ LIBRARY_SOURCES = ('gpu-prototype/lb_gpu_memory.cpp', 'gpu-prototype/lb_ggtt_pla
                    'gpu-prototype/lb_arc_interface.cpp', 'gpu-prototype/lb_xe2_pat.cpp',
                    'gpu-prototype/lb_lrc.cpp', 'gpu-prototype/lb_ppgtt.cpp',
                    'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp',
-                   'gpu-prototype/lb_forcewake.cpp')
+                   'gpu-prototype/lb_forcewake.cpp', 'gpu-prototype/lb_guc_ads.cpp')
 # The host-test library: the same modules plus the IOKit-facing code behind its
 # fake adapters. Mirrors gpu-prototype/build_gpu.py without the Windows entry.
 HOST_SOURCES = ('gpu-prototype/lnl_platform.cpp', 'gpu-prototype/lb_diagnostics.cpp',
@@ -72,7 +72,7 @@ HOST_SOURCES = ('gpu-prototype/lnl_platform.cpp', 'gpu-prototype/lb_diagnostics.
                 'gpu-prototype/lb_ppgtt.cpp', 'gpu-prototype/lb_arc_interface.cpp',
                 'gpu-prototype/lb_guc_transport.cpp',
                 'gpu-prototype/lb_guc_scheduler.cpp', 'gpu-prototype/lb_guc_firmware.cpp',
-                'gpu-prototype/lb_guc_load.cpp', 'gpu-prototype/lb_forcewake.cpp', 'native/LBDMAContext.cpp',
+                'gpu-prototype/lb_guc_load.cpp', 'gpu-prototype/lb_guc_ads.cpp', 'gpu-prototype/lb_forcewake.cpp', 'native/LBDMAContext.cpp',
                 'native/LBDMAQuarantine.cpp', 'tests/dma_adapter_fake.cpp',
                 'native/LBForceWakeAdapter.cpp', 'tests/forcewake_adapter_fake.cpp')
 HOST_DEFINES = ('-DLB_DMA_HOST_TEST', '-DLB_FORCEWAKE_HOST_TEST')

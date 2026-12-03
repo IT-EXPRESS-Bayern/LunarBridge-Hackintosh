@@ -59,7 +59,8 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
     // the PAT readback and steering semaphore while a PAT run holds the wake.
     const bool pat = _patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset));
     const bool guc = _gucWindow &&
-        (lb_guc_load_register_allowed(offset) || offset == LB_GGTT_VF_CAP_REG);
+        (lb_guc_load_register_allowed(offset) || offset == LB_GGTT_VF_CAP_REG ||
+         offset == LB_GUC_DIST_DBS_POPULATED);
     if (!value || (offset != 0xd8c && offset != 0x380d8c &&
                    offset != LB_FW_CONTROL && offset != LB_FW_ACK && !pat && !guc) ||
         !guard(offset) || !guard(LB_LNL_READ_FLUSH) ||
@@ -254,12 +255,16 @@ bool LBForceWakeAdapter::open(IOPCIDevice *pci, IOService *owner, uint64_t minim
 }
 
 void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LBGgttBinding *binding,
-                                    const void *firmware, uint32_t firmwareBytes,
-                                    LBGucLoadPlan *scratch, LBGucBringup *out) {
+                                    uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset,
+                                    const LBGucAdsLayout *ads, LBGucLoadPlan *scratch,
+                                    LBGucBringup *out) {
     if (!out) return;
     *out = {};
     out->stage = LBBringupOpen;
-    if (!pci || !owner || !binding || !firmware || !scratch || !drained()) return;
+    if (!pci || !owner || !binding || !buffer || !ads || !scratch || !drained() ||
+        adsOffset < firmwareBytes || (adsOffset & (LB_GPU_PAGE - 1)) ||
+        uint64_t(adsOffset) + ads->totalBytes > binding->plan.bytes) return;
+    const void *firmware = buffer;
     // The whole GSM; that also covers GMD media, the GuC block and VF_CAP_REG.
     const uint64_t need = LB_GGTT_GSM_BAR_OFFSET + LB_GGTT_GSM_BYTES;
     if (!open(pci, owner, need)) return;
@@ -302,10 +307,16 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             input.abi = LB_GUC_LOAD_ABI;
             input.structBytes = sizeof(input);
             input.graphicsVerX100 = graphics.version_x100;
-            // DEBUG and DEVID only; log, ADS, feature and WA need buffers first.
+            // DEBUG, DEVID and ADS; the log buffer, FEATURE and WA come later.
             const uint32_t revision = pci->configRead32(kIOPCIConfigRevisionID) & 0xff;
+            out->adsGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + adsOffset);
+            // Minimal ADS as before the hwconfig load; the doorbell count is read now.
             if (lb_guc_load_params_minimal(current.device, revision, input.params,
                                            LB_GUC_CTL_MAX_DWORDS) != LBGucLoadOK ||
+                !read32(LB_GUC_DIST_DBS_POPULATED, &out->doorbellsPopulated) ||
+                lb_guc_ads_populate_minimal(ads, buffer + adsOffset, ads->totalBytes,
+                                            out->adsGgtt, out->doorbellsPopulated) != LBGucAdsOK ||
+                lb_guc_ads_param(out->adsGgtt, &input.params[LB_GUC_CTL_ADS]) != LBGucAdsOK ||
                 !read32(LB_GUC_WOPCM_SIZE, &input.wopcmSizeRegister) ||
                 !read32(LB_GUC_DMA_WOPCM_OFFSET, &input.wopcmOffsetRegister)) {
                 out->status = LBGucLoadIO;

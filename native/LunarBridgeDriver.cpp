@@ -214,7 +214,15 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _bringup = {};
     _bringup.stage = LBBringupOpen;
     auto pci = OSDynamicCast(IOPCIDevice, getProvider());
-    const uint64_t rounded = (uint64_t(bytes) + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
+    // One buffer: the image, then the minimal ADS sized by the CSS private data.
+    LBGuCFirmwareLayout css{};
+    LBGucAdsLayout ads{};
+    if (lb_guc_parse_css(static_cast<const uint8_t *>(firmware), bytes, &css) != LBFirmwareOK ||
+        lb_guc_ads_layout(css.privateDataBytes, &ads) != LBGucAdsOK) {
+        _bringup.stage = LBBringupLoadPlan; _bringup.status = kIOReturnBadArgument; return;
+    }
+    const uint64_t adsOffset = (uint64_t(bytes) + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
+    const uint64_t rounded = adsOffset + ads.totalBytes;
     if (!pci || _gucImage || rounded > LB_VM_MAX_BUFFER) { _bringup.status = kIOReturnBadArgument; return; }
     _gucImage = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, rounded, LB_GPU_PAGE);
     _gucBinding = static_cast<LBGgttBinding *>(IOMalloc(sizeof(LBGgttBinding)));
@@ -235,7 +243,8 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     if (_bringup.status != LBVmOK) { freeGucResources(); return; }
     IOLockLock(_hardwareLock);
     if (_forcewake.drained())
-        _forcewake.bringUpGuc(pci, this, _gucBinding, image, bytes, _gucPlan, &_bringup);
+        _forcewake.bringUpGuc(pci, this, _gucBinding, image, bytes, static_cast<uint32_t>(adsOffset),
+                              &ads, _gucPlan, &_bringup);
     else
         _bringup.status = kIOReturnBusy;
     IOLockUnlock(_hardwareLock);
@@ -274,6 +283,8 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCWopcmSize", _bringup.wopcmSize, 32);
     setProperty("LBGGTTPtesWritten", _bringup.ggtt.ptesWritten, 32);
     setProperty("LBGGTTOccupiedPTE", _bringup.ggtt.occupiedPte, 64);
+    setProperty("LBGuCADSAddress", _bringup.adsGgtt, 32);
+    setProperty("LBGuCDoorbellsPopulated", _bringup.doorbellsPopulated, 32);
     setProperty("LBGuCResourcesQuarantined", _gucQuarantined);
 }
 

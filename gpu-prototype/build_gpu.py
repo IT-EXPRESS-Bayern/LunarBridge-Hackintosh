@@ -30,7 +30,7 @@ commands = [common + ['-target', 'x86_64-windows-gnu', '-shared', '-nostdlib',
                      str(root / 'lb_arc_interface.cpp'),
                      str(root / 'lb_guc_transport.cpp'), str(root / 'lb_guc_scheduler.cpp'),
                      str(root / 'lb_guc_firmware.cpp'),
-                     str(root / 'lb_guc_load.cpp'),
+                     str(root / 'lb_guc_load.cpp'), str(root / 'lb_guc_ads.cpp'),
                      str(root / 'lb_forcewake.cpp'),
                      str(root.parent/'native/LBDMAContext.cpp'),
                      str(root.parent/'native/LBDMAQuarantine.cpp'),
@@ -41,7 +41,7 @@ commands = [common + ['-target', 'x86_64-windows-gnu', '-shared', '-nostdlib',
 sources = [(name, root / (name + '.cpp')) for name in
            ['lnl_platform', 'LunarLakePCIProbe', 'lb_diagnostics', 'lb_gpu_memory',
             'lb_ggtt_plan', 'lb_guc_transport', 'lb_guc_scheduler', 'lb_guc_firmware',
-            'lb_xe2_pat', 'lb_lrc', 'lb_arc_interface', 'lb_forcewake', 'lb_guc_load']]
+            'lb_xe2_pat', 'lb_lrc', 'lb_arc_interface', 'lb_forcewake', 'lb_guc_load', 'lb_guc_ads']]
 sources += [(name, root.parent / 'native' / (name + '.cpp')) for name in
             ['LBDMAContext', 'LBDMAQuarantine', 'LBForceWakeAdapter', 'LunarBridgeDriver', 'KmodInfo']]
 for name, source in sources:

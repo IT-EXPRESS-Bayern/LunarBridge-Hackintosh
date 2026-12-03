@@ -11,6 +11,7 @@
 #include "../gpu-prototype/lb_xe2_pat.h"
 #include "../gpu-prototype/lb_ggtt_plan.h"
 #include "../gpu-prototype/lb_guc_load.h"
+#include "../gpu-prototype/lb_guc_ads.h"
 #include "../gpu-prototype/lb_diagnostics.h"
 
 // A sleepable service lock serializes all calls. This adapter owns the BAR
@@ -26,6 +27,7 @@ enum LBBringupStage : uint32_t {
 };
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
+    uint32_t adsGgtt, doorbellsPopulated, reserved[2];
     LBGgttRun ggtt;
     LBGucLoadRun load;
 };
@@ -65,11 +67,12 @@ public:
     void sample(IOPCIDevice *, IOService *, bool forcewake, LBDeviceSnapshot *,
                 bool programPat = false);
     uint32_t reset();
-    // One session after sample(): wake, PAT, GGTT bind of a mapped firmware
-    // image, GuC load, release. Binding and plan scratch live on the heap.
+    // One session after sample(): wake, PAT, GGTT bind of the mapped buffer
+    // (firmware image, then the ADS at adsOffset), minimal ADS, GuC load,
+    // release. Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
-                    const void *firmware, uint32_t firmwareBytes, LBGucLoadPlan *scratch,
-                    LBGucBringup *out);
+                    uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset,
+                    const LBGucAdsLayout *ads, LBGucLoadPlan *scratch, LBGucBringup *out);
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }
     uint32_t patStatus() const { return _patStatus; }
