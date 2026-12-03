@@ -238,3 +238,58 @@ extern "C" uint32_t lb_lrc_apply(const LBLrcImage *image, uint32_t *imageDwords,
         imageDwords[image->writes[i].dwordIndex] = image->writes[i].value;
     return LBLrcOK;
 }
+
+namespace {
+// u8 tables of xe_lrc.c for graphics 20: NOP(x) = 0x80 | x, LRI(n, POSTED) =
+// 0x40 | n, REG(x) = x >> 2, REG16(x) = 0x80 | (x >> 9), (x >> 2) & 0x7f.
+#define LB_REG16(x) uint8_t(0x80 | ((x) >> 9)), uint8_t(((x) >> 2) & 0x7f)
+#define LB_XE2_COMMON \
+    0x81, 0x40 | 15, LB_REG16(0x244), 0x034 >> 2, 0x030 >> 2, 0x038 >> 2, 0x03c >> 2, \
+    0x168 >> 2, 0x140 >> 2, 0x110 >> 2, 0x1c0 >> 2, 0x1c4 >> 2, 0x1c8 >> 2, 0x180 >> 2, \
+    LB_REG16(0x2b4), 0x120 >> 2, 0x124 >> 2, \
+    0x81, 0x40 | 9, LB_REG16(0x3a8), LB_REG16(0x3ac), 0x108 >> 2, LB_REG16(0x284), \
+    LB_REG16(0x280), LB_REG16(0x27c), LB_REG16(0x278), LB_REG16(0x274), LB_REG16(0x270)
+const uint8_t kXe2Rcs[] = {LB_XE2_COMMON, 0x82, 0x40 | 2, LB_REG16(0x5a8), LB_REG16(0x5ac),
+                           0x86, 1, 0x0c8 >> 2, 0};
+const uint8_t kXe2Xcs[] = {LB_XE2_COMMON, 0};
+#undef LB_XE2_COMMON
+#undef LB_REG16
+}  // namespace
+
+extern "C" uint32_t lb_lrc_skeleton(uint32_t engineClass, uint32_t mmioBase, uint32_t *imageDwords,
+                                   uint32_t dwordCapacity, uint32_t *dwords) {
+    if (!imageDwords || !dwords || dwordCapacity < LB_LRC_SKELETON_MAX_DWORDS) return LBLrcInput;
+    bool known = engineClass == LBLrcRenderClass && mmioBase == LB_RENDER_RING_BASE;
+    for (uint32_t base : LB_COMPUTE_RING_BASE)
+        known |= engineClass == LBLrcComputeClass && mmioBase == base;
+    if (!known) return LBLrcEngine;
+    const uint8_t *data = engineClass == LBLrcRenderClass ? kXe2Rcs : kXe2Xcs;
+    uint32_t at = 0;
+    while (*data) {
+        if (*data & 0x80) { at += *data++ & 0x7f; continue; }  // NOP(x): skip
+        const uint32_t count = *data & 0x3f, flags = *data >> 6;
+        ++data;
+        imageDwords[at++] = LB_MI_LOAD_REGISTER_IMM | (2 * count - 1) | LB_MI_LRI_LRM_CS_MMIO |
+                            ((flags & 1) ? LB_MI_LRI_FORCE_POSTED : 0);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t offset = 0;
+            uint8_t v;
+            do { v = *data++; offset = (offset << 7) | (v & 0x7f); } while (v & 0x80);
+            imageDwords[at] = mmioBase + (offset << 2);
+            at += 2;
+        }
+    }
+    imageDwords[at++] = LB_MI_BATCH_BUFFER_END | 1u;
+    *dwords = at;
+    return LBLrcOK;
+}
+
+extern "C" uint32_t lb_mi_store_dword_ggtt(uint32_t ggttAddress, uint32_t value,
+                                          uint32_t out[LB_MI_STORE_DWORD_DWORDS]) {
+    if (!out || (ggttAddress & 3)) return LBLrcInput;
+    out[0] = LB_MI_STORE_DATA_IMM | LB_MI_SDI_GGTT | (1 + 3 - 2);
+    out[1] = ggttAddress;
+    out[2] = 0;
+    out[3] = value;
+    return LBLrcOK;
+}
