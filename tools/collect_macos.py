@@ -132,6 +132,7 @@ def filtered_registry(nodes):
                    'LBJobDwords', 'LBJobElapsedUs', 'LBJobExchange', 'LBBatchJobCompleted',
                    'LBCCSInstance', 'LBCCSMIMode', 'LBCCSStep', 'LBCCSStatus', 'LBCCSSeqno', 'LBCCSValue',
                    'LBCCSElapsedUs', 'LBCCSContextDescriptor', 'LBCCSExchanges', 'LBComputeJobCompleted',
+                   'LBDSSPerGroup', 'LBDSSSteering', 'LBEUWorkarounds', 'LBEUWorkaroundsVerified',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and

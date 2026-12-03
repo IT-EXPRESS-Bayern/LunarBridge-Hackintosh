@@ -127,8 +127,34 @@ static_assert(sizeof(LBPatRun) == 32 + LB_PAT_MAX_WRITES * 4, "PAT run ABI");
 // L3 policy bits 5:4, L4 policy bits 3:2); the rest repeat entry 4.
 constexpr uint32_t LB_MOCS_ENTRIES = 16, LB_MOCS_GLOBAL0 = 0x4000;
 
+// Graphics 20.04 engine workarounds of the first render/compute engine
+// (xe_wa.c engine_was, rule xe_rtp_match_first_render_or_compute or render
+// class) in xe_reg_sr_apply_mmio() order: DSS-steered MCR registers, the
+// masked ones written as (bits << 16) | bits, LSC_CHICKEN_BIT_0 and its UDW
+// read-modify-written from a unicast read of the first present DSS. Steps
+// below B0 (GMD revid < 4) add Wa_14018957109 and Wa_14019322943.
+constexpr uint32_t LB_EU_WA_MAX = 8;
+constexpr uint32_t LB_MTL_MCR_GROUP_SHIFT = 8;
+constexpr uint32_t LB_HWCONFIG_MAX_SLICES = 1, LB_HWCONFIG_MAX_SUBSLICES = 70;
+constexpr uint32_t LB_DSS_PER_GROUP_FALLBACK = 4;
+struct LBEuWaPlan {
+    uint32_t count, reserved;
+    uint32_t offset[LB_EU_WA_MAX], set[LB_EU_WA_MAX], masked[LB_EU_WA_MAX];
+};
+static_assert(sizeof(LBEuWaPlan) == 8 + 12 * LB_EU_WA_MAX, "EU WA plan ABI");
+
 extern "C" {
 LNL_API uint32_t lb_xe2_mocs_value(uint32_t index, uint32_t *out);
+LNL_API uint32_t lb_xe2_eu_wa_plan(uint32_t graphicsRevid, LBEuWaPlan *out);
+LNL_API int lb_xe2_eu_wa_register_allowed(uint32_t offset);
+// init_steering_dss(): the lowest DSS of either mask, split by dssPerGroup.
+LNL_API uint32_t lb_xe2_dss_steering(uint32_t dssMask, uint32_t dssPerGroup,
+                                    uint32_t *group, uint32_t *instance);
+// Applies the plan under the steering semaphore and reads each register
+// back through the DSS steering; run->readback holds the values read.
+LNL_API uint32_t lb_xe2_eu_wa_execute(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                     uint32_t graphicsRevid, uint32_t group, uint32_t instance,
+                                     LBPatRun *out, uint32_t runBytes);
 // __init_mocs_table() as multicast writes under a held wake, then a steered
 // readback of every entry; run->readback holds the 16 values.
 LNL_API uint32_t lb_xe2_mocs_execute(const LBForceWakeState *wake, const LBRegisterIO *io,

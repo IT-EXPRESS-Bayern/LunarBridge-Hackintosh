@@ -89,6 +89,10 @@ LNL_API uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegiste
                                    uint8_t *ct, uint32_t ctBytes, const uint32_t *request,
                                    uint32_t dwords, uint32_t fence, LBGucCtExchange *run,
                                    uint32_t runBytes, uint32_t *data0);
+// xe_guc_hwconfig_lookup_u32(): first value of `attribute` in a copied
+// hwconfig table of (attribute, length, values...) records.
+LNL_API uint32_t lb_guc_hwconfig_lookup(const uint32_t *table, uint32_t bytes, uint32_t attribute,
+                                       uint32_t *value);
 // One full GT TLB invalidation as a FAST_REQUEST (fence 0x8000 | seqno).
 LNL_API uint32_t lb_guc_tlb_inval_full(uint32_t seqno, LBCtMessage *out);
 // GDRST GuC-domain reset; *gdrst and *gucStatus are the last values read.

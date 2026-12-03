@@ -188,6 +188,16 @@ RCS0 eingeschaltet: zuerst `RCU_MODE` `CCS_ENABLE` (maskiert, wie
 `xe_hw_engine_enable_ring()`), dann dieselben sieben Schreibzugriffe an ihrer
 eigenen Basis (alle Regeln für 20.04 tragen `ENGINE_BASE` ohne Engine-Klasse).
 Mit nur einer CCS ist `xe_gt_ccs_mode_enabled()` falsch: kein `CCS_MODE`.
+Direkt nach den RCS0-Schreibzugriffen folgen die DSS-gesteuerten
+EU-Workarounds, die Linux für 20.04 in die `reg_sr` der ersten Render-/
+Compute-Engine legt: `HALF_SLICE_CHICKEN7`, `ROW_CHICKEN4`, `ROW_CHICKEN3`,
+`TDL_TSL_CHICKEN`, `ROW_CHICKEN` maskiert, `LSC_CHICKEN_BIT_0` und dessen
+oberes Dword per Read-Modify-Write aus einem Unicast-Lesezugriff, unterhalb
+von B0 zusätzlich `HALF_SLICE_CHICKEN5` und `TGM_WRITE_EOM_FORCE`. Jeder
+Schreibzugriff läuft als Multicast unter dem Steering-Semaphor; die
+Rücklesung lenkt `MTL_MCR_SELECTOR` auf den ersten vorhandenen DSS (Gruppe =
+DSS / DSS-pro-Gruppe aus hwconfig `MAX_SUBSLICES`/`MAX_SLICES`, sonst 4).
+`LBEUWorkaroundsVerified` heißt: alle Bits stehen in der Rücklesung.
 Nach dem Render-Job baut der Treiber einen zweiten Kontext auf derselben
 PPGTT (`xe2_xcs_offsets`, Kontext-ID 2, GuC-Klasse Compute, logische Maske
 1), registriert, aktiviert und plant ihn und lässt die Batch-Seite, jetzt mit
@@ -244,7 +254,8 @@ vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
 `LBJobStartSeqno`, `LBJobValue`, `LBJobDwords`, `LBJobElapsedUs`, `LBJobExchange`,
 `LBBatchJobCompleted`, `LBCCSInstance`, `LBCCSMIMode`, `LBCCSStep`, `LBCCSStatus`,
 `LBCCSSeqno`, `LBCCSValue`, `LBCCSElapsedUs`, `LBCCSContextDescriptor`, `LBCCSExchanges`,
-`LBComputeJobCompleted`,
+`LBComputeJobCompleted`, `LBDSSPerGroup`, `LBDSSSteering`, `LBEUWorkarounds`,
+`LBEUWorkaroundsVerified`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`

@@ -297,3 +297,100 @@ extern "C" uint32_t lb_xe2_mocs_execute(const LBForceWakeState *wake, const LBRe
     *out = run;
     return result;
 }
+
+namespace {
+// regs/xe_gt_regs.h offsets and bits, ascending as the reg_sr xarray holds them.
+struct EuWa { uint32_t offset, set, masked, belowB0; };
+constexpr EuWa kEuWas[] = {
+    {0xe188, 1u << 0, 1, 1},              // HALF_SLICE_CHICKEN5 DISABLE_SAMPLE_G_PERFORMANCE
+    {0xe194, 1u << 6, 1, 0},              // HALF_SLICE_CHICKEN7 CLEAR_OPTIMIZATION_DISABLE
+    {0xe48c, 1u << 9, 1, 0},              // ROW_CHICKEN4 DISABLE_TDL_PUSH
+    {0xe49c, 1u << 14, 1, 0},             // ROW_CHICKEN3 XE2_EUPEND_CHK_FLUSH_DIS
+    {0xe4c4, 1u << 11, 1, 0},             // TDL_TSL_CHICKEN SLM_WMTP_RESTORE
+    {0xe4f0, 1u << 1, 1, 0},              // ROW_CHICKEN EARLY_EOT_DIS
+    {0xe7c8, 1u << 13, 0, 0},             // LSC_CHICKEN_BIT_0 SEQUENTIAL_ACCESS_UPGRADE_DISABLE
+    {0xe7cc, (1u << 15) | (1u << 12), 0, 0},  // LSC_CHICKEN_BIT_0_UDW DPA starve fix off, SMP LD
+};
+constexpr uint32_t kTgmWriteEomForce = 1u << 17;  // Wa_14019322943, LSC_CHICKEN_BIT_0, below B0
+constexpr uint32_t kRevidB0 = 4;
+}  // namespace
+
+extern "C" uint32_t lb_xe2_eu_wa_plan(uint32_t graphicsRevid, LBEuWaPlan *out) {
+    if (!out || !valid_span(out, sizeof(*out))) return LBPatInput;
+    LBEuWaPlan plan{};
+    const bool early = graphicsRevid < kRevidB0;
+    for (const EuWa &w : kEuWas) {
+        if (w.belowB0 && !early) continue;
+        plan.offset[plan.count] = w.offset;
+        plan.set[plan.count] = w.set | (w.offset == 0xe7c8 && early ? kTgmWriteEomForce : 0);
+        plan.masked[plan.count] = w.masked;
+        ++plan.count;
+    }
+    *out = plan;
+    return LBPatOK;
+}
+
+extern "C" int lb_xe2_eu_wa_register_allowed(uint32_t offset) {
+    for (const EuWa &w : kEuWas) if (w.offset == offset) return 1;
+    return 0;
+}
+
+extern "C" uint32_t lb_xe2_dss_steering(uint32_t dssMask, uint32_t dssPerGroup,
+                                       uint32_t *group, uint32_t *instance) {
+    if (!dssMask || !dssPerGroup || dssPerGroup > 16 || !group || !instance) return LBPatInput;
+    uint32_t dss = 0;
+    while (!((dssMask >> dss) & 1)) ++dss;
+    *group = dss / dssPerGroup;
+    *instance = dss % dssPerGroup;
+    return *group > 15 ? LBPatRange : LBPatOK;
+}
+
+extern "C" uint32_t lb_xe2_eu_wa_execute(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                        uint32_t graphicsRevid, uint32_t group, uint32_t instance,
+                                        LBPatRun *out, uint32_t runBytes) {
+    if (!out || runBytes != sizeof(LBPatRun) || !valid_span(out, sizeof(*out)) || !io ||
+        !io->context || !io->read32 || !io->write32 || !io->nowUs || group > 15 || instance > 15)
+        return LBPatInput;
+    if (reinterpret_cast<uintptr_t>(out) & 3) return LBPatAlignment;
+    if (!lb_forcewake_held(wake)) return LBPatNotAwake;
+    LBEuWaPlan plan{};
+    lb_xe2_eu_wa_plan(graphicsRevid, &plan);
+    LBPatRun run{};
+    run.abi = LB_PAT_ABI;
+    run.structBytes = sizeof(LBPatRun);
+    run.failedWrite = run.firstMismatch = UINT32_MAX;
+    PatExec exec{io, &run};
+    // rw_with_mcr_steering() read: the steered selector keeps MCR_MULTICAST.
+    const uint32_t steer = (group << LB_MTL_MCR_GROUP_SHIFT) | instance | LB_PAT_MCR_MULTICAST;
+    uint32_t result = LBPatOK;
+    for (uint32_t i = 0; i < plan.count && result == LBPatOK; ++i) {
+        uint32_t value = (plan.set[i] << 16) | plan.set[i];
+        result = exec.lock();
+        if (result != LBPatOK) { run.failedWrite = i; break; }
+        if (!plan.masked[i]) {
+            // apply_one_register(): unicast_read_any, clear, set, multicast write.
+            uint32_t old = 0;
+            if (!exec.write(LB_PAT_MCR_SELECTOR, steer) || !exec.read(plan.offset[i], &old)) result = LBPatIO;
+            value = (old & ~plan.set[i]) | plan.set[i];
+        }
+        if (result == LBPatOK && !exec.write(plan.offset[i], value)) result = LBPatIO;
+        const uint32_t released = exec.unlock();
+        if (result == LBPatOK) result = released;
+        if (result != LBPatOK) run.failedWrite = i;
+    }
+    for (uint32_t i = 0; i < plan.count && result == LBPatOK; ++i) {
+        result = exec.lock();
+        if (result != LBPatOK) break;
+        if (!exec.write(LB_PAT_MCR_SELECTOR, steer) || !exec.read(plan.offset[i], &run.readback[i]))
+            result = LBPatIO;
+        const uint32_t released = exec.unlock();
+        if (result == LBPatOK) result = released;
+        if (result == LBPatOK && (run.readback[i] & plan.set[i]) != plan.set[i]) {
+            run.firstMismatch = i;
+            result = LBPatReadback;
+        }
+    }
+    run.result = result;
+    *out = run;
+    return result;
+}

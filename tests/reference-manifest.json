@@ -404,6 +404,11 @@
       "path": "linux-v6.17/drivers/gpu/drm/xe/xe_lrc.h",
       "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_lrc.h",
       "sha256": "be6da4cc99f93f687f0fadfc286f09d2b39d6aa6377dfacacfa0a9eace912224"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_reg_sr.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_reg_sr.c",
+      "sha256": "9d8d7a43cf78a6b2c075f4c5ae2b548a8772f0acbf0b43cb01c3f4eca4d74dbf"
     }
   ]
 }

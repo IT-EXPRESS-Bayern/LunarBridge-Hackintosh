@@ -123,6 +123,10 @@ struct LBGucBringup {
     uint32_t ccsSeqno, ccsValue, ccsElapsedUs, ccsReserved;
     uint64_t ccsDescriptor;
     LBGucCtExchange ccsExchange[3];
+    // DSS steering (hwconfig MAX_SUBSLICES / MAX_SLICES, else 4) and the
+    // EU workaround run of the RCS reg_sr.
+    uint32_t dssPerGroup, dssGroup, dssInstance, euReserved;
+    LBPatRun euWa;
 };
 
 class LBForceWakeAdapter {
@@ -136,7 +140,7 @@ class LBForceWakeAdapter {
     LBForceWakeInfo _info{};
     bool _opened = false;
     bool _patWindow = false, _gucWindow = false, _topoWindow = false;
-    bool _engineWindow = false, _mocsWindow = false;
+    bool _engineWindow = false, _mocsWindow = false, _euWaWindow = false;
     LBEngineWrite _engineWrites[LB_ENGINE_ENABLE_WRITES]{};
     LBPpgttTree _ppgtt{};
     void submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase, LBGucBringup *out);
@@ -147,6 +151,7 @@ class LBForceWakeAdapter {
     void runComputeJob(uint8_t *buffer, const LBGucBuffers &r, LBGucBringup *out);
     uint32_t _graphicsRevid = 0;
     uint32_t _engineBase = LB_RENDER_RING_BASE;
+    uint32_t _euSteer = 0;
     LBGtTopology _topology{};
     uint32_t _topologyStatus = 1;
     void readTopology();

@@ -61,7 +61,8 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
     const bool mocs = _mocsWindow && !(offset & 3) &&
         (offset == LB_PAT_STEER_SEMAPHORE ||
          (offset >= LB_MOCS_GLOBAL0 && offset < LB_MOCS_GLOBAL0 + 4 * LB_MOCS_ENTRIES));
-    const bool pat = mocs || (_patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset)));
+    const bool eu = _euWaWindow && (offset == LB_PAT_STEER_SEMAPHORE || lb_xe2_eu_wa_register_allowed(offset));
+    const bool pat = mocs || eu || (_patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset)));
     const bool topo = (_topoWindow && lb_gt_topology_register_allowed(offset)) ||
                       (_engineWindow && offset == _engineBase + LB_RING_MI_MODE_REG);
     const bool guc = _gucWindow &&
@@ -95,6 +96,19 @@ bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
          (offset == LB_PAT_MCR_SELECTOR && value == LB_PAT_MCR_MULTICAST) ||
          (offset >= LB_MOCS_GLOBAL0 && offset < LB_MOCS_GLOBAL0 + 4 * LB_MOCS_ENTRIES && !(offset & 3) &&
           lb_xe2_mocs_value((offset - LB_MOCS_GLOBAL0) / 4, &mocsValue) == LBPatOK && value == mocsValue));
+    // EU workarounds: the steering semaphore, the one DSS selector value and
+    // exactly the planned bits (masked) or a value carrying them (LSC RMW).
+    bool eu = _euWaWindow &&
+        ((offset == LB_PAT_STEER_SEMAPHORE && value == 1) ||
+         (offset == LB_PAT_MCR_SELECTOR && value == _euSteer));
+    if (_euWaWindow && !eu) {
+        LBEuWaPlan plan{};
+        lb_xe2_eu_wa_plan(_graphicsRevid, &plan);
+        for (uint32_t i = 0; i < plan.count; ++i)
+            eu |= offset == plan.offset[i] &&
+                  (plan.masked[i] ? value == ((plan.set[i] << 16) | plan.set[i])
+                                  : (value & plan.set[i]) == plan.set[i]);
+    }
     const bool guc = _gucWindow &&
         (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
          (offset == LB_GGTT_WA_GMD_ID && value == 0) ||
@@ -106,7 +120,7 @@ bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
         engine |= _engineWindow && w.offset == offset && w.value == value;
     engine |= _engineWindow && _engineBase != LB_RENDER_RING_BASE && offset == LB_RCU_MODE &&
               value == ((LB_RCU_MODE_CCS_ENABLE << 16) | LB_RCU_MODE_CCS_ENABLE);
-    if ((!wake && !pat && !mocs && !guc && !engine) || !guard(offset)) return false;
+    if ((!wake && !pat && !mocs && !eu && !guc && !engine) || !guard(offset)) return false;
     return LBAdapterWrite32(_base, offset, value);
 }
 
@@ -438,6 +452,25 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
                 !read32(LB_RENDER_RING_BASE + LB_RING_MI_MODE_REG, &out->engineMiMode))
                 out->status = LBGucMmioIO;
             _engineWindow = false;
+            // The RCS reg_sr also holds the DSS-steered EU workarounds.
+            if (out->status == LBLrcOK) {
+                out->dssPerGroup = 0;
+                uint32_t slices = 0, subslices = 0;
+                const auto *table = reinterpret_cast<const uint32_t *>(buffer + r.hwconfig);
+                if (lb_guc_hwconfig_lookup(table, out->hwconfigBytes, LB_HWCONFIG_MAX_SLICES, &slices) == LBGucMmioOK &&
+                    lb_guc_hwconfig_lookup(table, out->hwconfigBytes, LB_HWCONFIG_MAX_SUBSLICES, &subslices) == LBGucMmioOK &&
+                    slices)
+                    out->dssPerGroup = (subslices + slices - 1) / slices;
+                if (!out->dssPerGroup) out->dssPerGroup = LB_DSS_PER_GROUP_FALLBACK;
+                out->status = lb_xe2_dss_steering(_topology.geometryDss | _topology.computeDss, out->dssPerGroup,
+                                                  &out->dssGroup, &out->dssInstance);
+                _euSteer = (out->dssGroup << LB_MTL_MCR_GROUP_SHIFT) | out->dssInstance | LB_PAT_MCR_MULTICAST;
+                _euWaWindow = out->status == LBPatOK;
+                if (out->status == LBPatOK)
+                    out->status = lb_xe2_eu_wa_execute(&_wake, &callbacks, _graphicsRevid, out->dssGroup,
+                                                       out->dssInstance, &out->euWa, sizeof(out->euWa));
+                _euWaWindow = false;
+            }
             // The first fused-in CCS: RCU_MODE CCS_ENABLE, then the same writes.
             out->ccsInstance = LB_CCS_NONE;
             for (uint32_t i = 0; i < 4 && out->ccsInstance == LB_CCS_NONE; ++i)

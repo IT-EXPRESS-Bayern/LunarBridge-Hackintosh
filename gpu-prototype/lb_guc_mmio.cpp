@@ -294,3 +294,21 @@ extern "C" uint32_t lb_guc_tlb_inval_full(uint32_t seqno, LBCtMessage *out) {
     out->data[2] = LB_GUC_TLB_INVAL_FULL_HEAVY_FLUSH;
     return LBGucMmioOK;
 }
+
+extern "C" uint32_t lb_guc_hwconfig_lookup(const uint32_t *table, uint32_t bytes, uint32_t attribute,
+                                          uint32_t *value) {
+    if (!table || !value || (bytes & 3) || bytes > LB_GUC_HWCONFIG_BYTES) return LBGucMmioBadInput;
+    uint32_t size = bytes / 4;
+    while (size >= 3) {
+        const uint32_t key = *table++, length = *table++;
+        if (length > size - 2) return LBGucMmioProtocol;
+        if (key == attribute) {
+            if (!length) return LBGucMmioProtocol;
+            *value = *table;
+            return LBGucMmioOK;
+        }
+        table += length;
+        size -= length + 2;
+    }
+    return LBGucMmioUnexpectedData;
+}

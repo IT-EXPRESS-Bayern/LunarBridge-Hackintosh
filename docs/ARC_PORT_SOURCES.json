@@ -10,12 +10,12 @@
   },
   "scope": "Hardware contracts of the Linux Arc 130V driver re-expressed as CPU-side plans for a macOS kernel extension. No Linux source file is vendored, no kernel module is loaded, and no Apple driver binary is read or redistributed.",
   "ported_modules": {
-    "gpu-prototype/lb_xe2_pat.cpp": "Xe2 global MOCS table (xe2_mocs_table, get_entry_control, __init_mocs_table as multicast writes with steered readback), Lunar Lake PAT entry table, register offsets, ordered write plan and readback check, re-expressed as CPU data instead of MMIO calls; lb_xe2_pat_execute runs the graphics-GT plan over LBRegisterIO with the xe_gt_mcr.c STEER_SEMAPHORE lock and group 0 / instance 0 steered readback.",
+    "gpu-prototype/lb_xe2_pat.cpp": "Xe2 global MOCS table (xe2_mocs_table, get_entry_control, __init_mocs_table as multicast writes with steered readback), Lunar Lake PAT entry table, register offsets, ordered write plan and readback check, re-expressed as CPU data instead of MMIO calls; lb_xe2_pat_execute runs the graphics-GT plan over LBRegisterIO with the xe_gt_mcr.c STEER_SEMAPHORE lock and group 0 / instance 0 steered readback. lb_xe2_eu_wa_execute applies the graphics 20.04 DSS-steered engine workarounds of the first render/compute engine as xe_reg_sr_apply_mmio() does (masked SET or unicast-read RMW, multicast write) and reads each back through the first present DSS.",
     "gpu-prototype/lb_lrc.cpp": "Xe2 render/compute LRC allocation layout, the set_offsets() register skeleton from xe2_rcs_offsets/xe2_xcs_offsets for RCS0 and CCS0-3, MI_STORE_DATA_IMM to GGTT and PPGTT (emit_store_imm_ggtt), engine enable writes for RCS0 and CCS0-3 with RCU_MODE CCS_ENABLE, the xe_ring_ops render/compute job sequence (lb_ring_job_emit: timestamp copy, PIPE_CONTROL invalidate and flushes, PPGTT batch start, PPHWSP seqno), context-image dword writes, ring control word, PPGTT root entry, first ring instruction and context descriptor, built into caller-owned memory.",
     "gpu-prototype/lb_ppgtt.cpp": "Xe2 five-level PPGTT tree (va_bits 48, vm_max_level 4) built from a caller-owned pool of DMA-mapped table pages: zeroed tables, write-back directory entries, staged 4 KiB leaves, the root entry the LRC publishes, and a translating walker plus a full structural check as the readback. lb_ppgtt_unbind clears present leaves for a rebind.",
     "gpu-prototype/lb_guc_load.cpp": "GuC firmware load sequence for the primary GT as one ordered step list: WOPCM partition write-and-verify, the 14 boot parameters, SHIM control with the Xe2 MOCS index, doorbell and ARAT setup, RSA through scratch registers or GGTT, the CSS-plus-uCode DMA to WOPCM 0x2000 with its completion poll, and the GUC_STATUS poll; plus the guc_load_done() classifier an evaluator for what a native executor observed, and lb_guc_load_execute, which runs the plan over LBRegisterIO callbacks only under a held forcewake lease with a register filter and bounded polls.",
     "gpu-prototype/lb_guc_ads.cpp": "Minimal GuC ADS (struct __guc_ads_blob and xe_guc_ads_populate_minimal): packed offsets of guc_ads, guc_policies and guc_gt_system_info, scheduler policies, an all-invalid engine mapping table, doorbells per SQIDI from DIST_DBS_POPULATED, the private-data area sized from the CSS header, and the GUC_CTL_ADS and GUC_CTL_LOG_PARAMS encodings of guc_ctl_ads_flags() and guc_ctl_log_params_flags() over a page of log state headers plus crash, debug and (reduced) capture sections. Engine-aware ADS (xe_guc_ads_populate): fill_engine_enable_masks, guc_mapping_table_init, guc_golden_lrc_init with xe_gt_lrc_size and xe_lrc_skip_size for graphics 20; regset, capture, WA KLV and USM areas left empty.",
-    "gpu-prototype/lb_guc_mmio.cpp": "GuC MMIO HXG requests as in xe_guc_mmio_send_recv(): request dwords in VF_SW_FLAG(0..3), posting read, GUC_HOST_INTERRUPT doorbell, ORIGIN poll for 50 ms with one lost-reply retry, BUSY wait for the final reply, bounded NO_RESPONSE_RETRY, FAILURE error and hint; plus xe_guc_ct_enable() without IRQ setup: the six SELF_CFG KLVs for both CTB descriptors, buffers and sizes of a 2x2 KiB + 4 KiB + 128 KiB buffer, HOST2GUC_CONTROL_CTB enable, and the SOFT_SCRATCH(15) early-notification read and clear. xe_guc_hwconfig_init() is ported as a GET_HWCONFIG size query followed by the copy into an own 8 KiB GGTT region. lb_guc_ct_request sends one H2G request through the registered ring (h2g_write ordering: ring, descriptor tail, doorbell) and polls the G2H descriptor like g2h_read() for the fenced response, without IRQs. lb_guc_tlb_inval_full encodes the TLB_INVALIDATION fast request with MAKE_INVAL_OP(XE_GUC_TLB_INVAL_FULL) as send_tlb_invalidation_all() builds it.",
+    "gpu-prototype/lb_guc_mmio.cpp": "GuC MMIO HXG requests as in xe_guc_mmio_send_recv(): request dwords in VF_SW_FLAG(0..3), posting read, GUC_HOST_INTERRUPT doorbell, ORIGIN poll for 50 ms with one lost-reply retry, BUSY wait for the final reply, bounded NO_RESPONSE_RETRY, FAILURE error and hint; plus xe_guc_ct_enable() without IRQ setup: the six SELF_CFG KLVs for both CTB descriptors, buffers and sizes of a 2x2 KiB + 4 KiB + 128 KiB buffer, HOST2GUC_CONTROL_CTB enable, and the SOFT_SCRATCH(15) early-notification read and clear. xe_guc_hwconfig_init() is ported as a GET_HWCONFIG size query followed by the copy into an own 8 KiB GGTT region. lb_guc_ct_request sends one H2G request through the registered ring (h2g_write ordering: ring, descriptor tail, doorbell) and polls the G2H descriptor like g2h_read() for the fenced response, without IRQs. lb_guc_tlb_inval_full encodes the TLB_INVALIDATION fast request with MAKE_INVAL_OP(XE_GUC_TLB_INVAL_FULL) as send_tlb_invalidation_all() builds it. lb_guc_hwconfig_lookup reads one attribute from the copied hwconfig table as xe_guc_hwconfig_lookup_u32() does.",
     "gpu-prototype/lb_gt_topology.cpp": "Graphics-20 fuse topology as in xe_gt_topology_init() and read_compute_fuses_from_reg(): one geometry and one compute DSS register, SIMD16 EU enable mask, CCS mask from XEHP_FUSE4[19:16], L3 node and bank pattern from MIRROR_FUSE3; decoding only, the kext reads the five registers under the PAT opt-in wake."
   },
   "not_ported": [
@@ -873,6 +873,46 @@
             654
           ],
           "role": "RING_PSMI_CTL RC_SEMA_IDLE_MSG_DISABLE for graphics 20.01-30.01"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"18032247524\")",
+          "lines": [
+            487,
+            569
+          ],
+          "role": "LSC_CHICKEN_BIT_0 sequential access upgrade off"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"14020338487\")",
+          "lines": [
+            501,
+            564
+          ],
+          "role": "ROW_CHICKEN3 EU pending check flush off"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"16018610683\")",
+          "lines": [
+            533
+          ],
+          "role": "TDL_TSL_CHICKEN SLM WMTP restore"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"14021402888\")",
+          "lines": [
+            537,
+            596,
+            628,
+            660
+          ],
+          "role": "HALF_SLICE_CHICKEN7 clear optimization off"
+        },
+        {
+          "pattern": "XE_RTP_NAME(\"16018737384\")",
+          "lines": [
+            549
+          ],
+          "role": "ROW_CHICKEN early EOT off on 20.01+"
         }
       ]
     },
@@ -959,6 +999,37 @@
             42
           ],
           "role": "invalidate scratch dword"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_reg_sr.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_reg_sr.c",
+      "bytes": 4970,
+      "sha256": "9d8d7a43cf78a6b2c075f4c5ae2b548a8772f0acbf0b43cb01c3f4eca4d74dbf",
+      "license": "MIT",
+      "copyright": "Copyright © 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "val = entry->clr_bits << 16;",
+          "lines": [
+            144
+          ],
+          "role": "masked register value"
+        },
+        {
+          "pattern": "xe_gt_mcr_unicast_read_any(gt, reg_mcr) :",
+          "lines": [
+            147
+          ],
+          "role": "read-modify-write through a unicast read"
+        },
+        {
+          "pattern": "xe_gt_mcr_multicast_write(gt, reg_mcr, val);",
+          "lines": [
+            162
+          ],
+          "role": "MCR multicast write"
         }
       ]
     }
