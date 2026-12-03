@@ -68,9 +68,8 @@ Er beweist **nicht**: irgendetwas über Hardware. `R99` steht in jedem Bericht
 und sagt genau das: kein Register geschrieben, keine Queue registriert, kein
 Metal-Gerät erzeugt. Die Reihenfolge der nächsten Schritte steht als `next_step`
 an `R14` — ein Lauf auf dem Zielgerät mit `--guc-load` für die ersten
-PAT-, GGTT- und GuC-Statuswerte, ein Firmware-Upload über den User-Client für
-per OpenCore injizierte Kexts, danach ADS, Log und CT-Puffer als
-GuC-Bootparameter.
+PAT-, GGTT- und GuC-Statuswerte, danach ADS, Log und CT-Puffer als
+GuC-Bootparameter, dann die CT-Registrierung.
 
 ## Die Befund-Kennungen
 

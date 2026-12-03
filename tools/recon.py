@@ -745,8 +745,8 @@ def findings(record: dict) -> list[dict]:
              'guc_firmware_version': (extract['facts'].get('guc', {})
                                       .get('lunarlake_guc_version', {}).get('value'))},
             'order: a target run with --guc-load for the first PAT, GGTT and GuC status '
-            'readback, a user-client firmware upload for OpenCore-injected kexts, then ADS, '
-            'log and CT buffers as GuC boot parameters')
+            'readback, then ADS, log and CT buffers as GuC boot parameters, then CT '
+            'registration')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):

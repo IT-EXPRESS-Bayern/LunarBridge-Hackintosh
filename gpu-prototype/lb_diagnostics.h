@@ -78,7 +78,10 @@ enum LBSelector : uint32_t {
     LBGetSnapshot = 0, LBAllocateBuffer = 1, LBGetBufferInfo = 2,
     LBReadTrace = 3, LBSubmit = 4, LBGetDMAInfo = 5,
     LBGetForceWakeInfo = 6, LBGetArcInterface = 7, LBCheckArcRequest = 8,
-    LBGetArcPortPlan = 9, LBSelectorCount = 10
+    LBGetArcPortPlan = 9,
+    // scalar[0] = image bytes at the start of this client's shared buffer.
+    // Needs LBEnableGuCLoad; runs the one-shot GuC bring-up on a kernel copy.
+    LBLoadGuCFirmware = 10, LBSelectorCount = 11
 };
 
 struct LBBufferInfo {

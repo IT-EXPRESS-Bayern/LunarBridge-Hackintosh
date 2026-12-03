@@ -31,7 +31,7 @@ class LunarBridgePCI : public IOService {
     LBGgttBinding *_gucBinding = nullptr;
     LBGucLoadPlan *_gucPlan = nullptr;
     LBGucBringup _bringup{};
-    bool _gucQuarantined = false;
+    bool _gucQuarantined = false, _gucEnabled = false, _gucBusy = false;
     void publishSnapshot();
     void publishBringup();
     void bringUpGuc(const void *firmware, uint32_t bytes);
@@ -55,6 +55,8 @@ public:
     void retryQuarantine();
     bool reserveBuffer(uint64_t requested, uint64_t *rounded);
     void releaseBuffer(uint64_t bytes);
+    // Copies the image first; the shared buffer may change underneath.
+    IOReturn loadGucFirmware(const void *image, uint64_t bytes);
     IOReturn prepareDMA(LBDMAContext *context, IOBufferMemoryDescriptor *memory,
                         uint32_t owner, uint64_t bytes);
 };

@@ -26,8 +26,15 @@ wird **nicht** mitgeliefert: Sie stammt aus `linux-firmware` (`xe/lnl_guc_70.bin
 Intel-Firmwarelizenz) und muss vor dem Laden in das Bundle kopiert werden.
 Der Kext-Daemon liefert Ressourcen nur für Kexts mit Bundle auf der Platte; ein
 rein über OpenCore `Kernel/Add` injizierter Kext bekommt die Datei so nicht
-(`LBGuCBringupStage=1` mit dem `OSReturn` als Status). Ein Upload über den
-User-Client ist der nächste Schritt.
+(`LBGuCBringupStage=1` mit dem `OSReturn` als Status). Dafür gibt es den
+Upload über den User-Client (Selektor 10, `LBLoadGuCFirmware`): Der Sammler
+legt das Image in den geteilten Puffer und übergibt die Länge; der Kern kopiert
+es vor jeder Verwendung in eigenen Speicher. Pro Dienst läuft genau ein
+Bring-up.
+
+```bash
+sudo python3 tools/collect_macos.py --out bericht --guc-firmware lnl_guc_70.bin
+```
 
 Ablauf in genau einer Sitzung unter dem gehaltenen Haupt-GT-Wake:
 
