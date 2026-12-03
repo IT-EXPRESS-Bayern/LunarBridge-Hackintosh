@@ -48,7 +48,10 @@ Ablauf in genau einer Sitzung unter dem gehaltenen Haupt-GT-Wake:
 5. WOPCM-Register lesen, Ladeplan bauen, `lb_guc_load_execute` ausführen.
 6. Forcewake immer freigeben, Mapping schließen.
 
-Die 14 Bootparameter bleiben vorerst null (kein ADS, Log oder CT-Puffer). Ein
+Von den 14 Bootparametern sind wie in `guc_init_params()` für den ersten Lauf
+`DEBUG = GUC_LOG_DISABLED` und `DEVID = 0x64a0 << 16 | Revision` gesetzt;
+`LOG_PARAMS`, `ADS`, `FEATURE` und `WA` bleiben null, bis Log-Puffer und ADS
+existieren. Ein
 erfolgreicher RSA-Check und uCode-Start ist an `LBGuCBootrom`/`LBGuCUkernel`
 ablesbar, auch wenn der uKernel danach mangels ADS mit einem Fehlercode stehen
 bleibt. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und

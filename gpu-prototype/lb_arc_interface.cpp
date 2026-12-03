@@ -10,7 +10,8 @@
 static_assert(LBGetArcInterface == LB_ARC_SELECTOR_DESCRIBE, "Arc describe selector drifted");
 static_assert(LBCheckArcRequest == LB_ARC_SELECTOR_CHECK, "Arc check selector drifted");
 static_assert(LBGetArcPortPlan == LB_ARC_SELECTOR_PORT, "Arc port selector drifted");
-static_assert(LBSelectorCount == LB_ARC_SELECTOR_PORT + 1, "Selector count drifted");
+static_assert(LBLoadGuCFirmware == LB_ARC_SELECTOR_PORT + 1 && LBSelectorCount == LBLoadGuCFirmware + 1,
+              "Selector count drifted");
 
 namespace {
 // DRM ioctl directions of the pinned uAPI: DRM_IOW writes only, DRM_IOWR both.

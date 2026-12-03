@@ -169,6 +169,15 @@ extern "C" {
 // ukernel READY code, error on any terminal ukernel or boot ROM failure code,
 // pending otherwise.
 LNL_API uint32_t lb_guc_load_status(uint32_t status, LBGucLoadStatus *out);
+// guc_init_params() for the first (pre-hwconfig) load, without buffers:
+// DEBUG = GUC_LOG_DISABLED (default non-verbose log level), DEVID =
+// devid << 16 | revid; LOG_PARAMS, ADS, FEATURE and WA stay 0 until the log
+// buffer and ADS exist. Indices and bits from xe_guc_fwif.h.
+constexpr uint32_t LB_GUC_CTL_LOG_PARAMS = 0, LB_GUC_CTL_WA = 1, LB_GUC_CTL_FEATURE = 2;
+constexpr uint32_t LB_GUC_CTL_DEBUG = 3, LB_GUC_CTL_ADS = 4, LB_GUC_CTL_DEVID = 5;
+constexpr uint32_t LB_GUC_LOG_DISABLED = 1u << 6;
+LNL_API uint32_t lb_guc_load_params_minimal(uint32_t deviceId, uint32_t revisionId,
+                                           uint32_t *params, uint32_t count);
 // The register set a GuC load plan may touch; native adapters filter with it.
 LNL_API int lb_guc_load_register_allowed(uint32_t offset);
 // Build the ordered load plan for the primary GT. The firmware image is

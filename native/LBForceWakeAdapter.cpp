@@ -302,8 +302,11 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             input.abi = LB_GUC_LOAD_ABI;
             input.structBytes = sizeof(input);
             input.graphicsVerX100 = graphics.version_x100;
-            // Boot parameters stay zero until ADS, log and CT buffers exist.
-            if (!read32(LB_GUC_WOPCM_SIZE, &input.wopcmSizeRegister) ||
+            // DEBUG and DEVID only; log, ADS, feature and WA need buffers first.
+            const uint32_t revision = pci->configRead32(kIOPCIConfigRevisionID) & 0xff;
+            if (lb_guc_load_params_minimal(current.device, revision, input.params,
+                                           LB_GUC_CTL_MAX_DWORDS) != LBGucLoadOK ||
+                !read32(LB_GUC_WOPCM_SIZE, &input.wopcmSizeRegister) ||
                 !read32(LB_GUC_DMA_WOPCM_OFFSET, &input.wopcmOffsetRegister)) {
                 out->status = LBGucLoadIO;
             } else {

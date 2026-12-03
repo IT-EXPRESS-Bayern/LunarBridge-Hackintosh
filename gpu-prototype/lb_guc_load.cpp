@@ -338,3 +338,14 @@ extern "C" uint32_t lb_guc_load_execute(const LBGucLoadPlan *plan, const LBForce
 }
 
 extern "C" int lb_guc_load_register_allowed(uint32_t offset) { return allowed_offset(offset); }
+
+extern "C" uint32_t lb_guc_load_params_minimal(uint32_t deviceId, uint32_t revisionId,
+                                              uint32_t *params, uint32_t count) {
+    if (!params || count != LB_GUC_CTL_MAX_DWORDS || deviceId > 0xFFFF || revisionId > 0xFF ||
+        !valid_span(params, uint64_t(count) * 4) || (reinterpret_cast<uintptr_t>(params) & 3))
+        return LBGucLoadBadInput;
+    for (uint32_t i = 0; i < count; ++i) params[i] = 0;
+    params[LB_GUC_CTL_DEBUG] = LB_GUC_LOG_DISABLED;
+    params[LB_GUC_CTL_DEVID] = (deviceId << 16) | revisionId;
+    return LBGucLoadOK;
+}
