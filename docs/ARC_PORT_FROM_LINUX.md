@@ -3,7 +3,7 @@
 
 Stand: 12. Oktober 2026. Dieses Dokument beschreibt die erste Etappe, in der
 Hardwareverträge des Linux-Arc-Treibers **portiert** und nicht nur verglichen
-werden. Quellen, Hashes und 54 Zeilennachweise stehen in
+werden. Quellen, Hashes und 62 Zeilennachweise stehen in
 [ARC_PORT_SOURCES.json](ARC_PORT_SOURCES.json); der Schnittstellenvergleich,
 auf dem die Form aufsetzt, in [ARC_INTERFACE_DIFF.md](ARC_INTERFACE_DIFF.md).
 
@@ -39,6 +39,7 @@ Linux-Quelltext eingebettet: jeder Wert ist eigener C++-Code mit Nachweis.
 | --- | --- | --- |
 | `xe_pat.c`: `xe2_pat_table`, `_PAT_INDEX`, `program_pat`/`program_pat_mcr`, `xe_pat_init_early` | `gpu-prototype/lb_xe2_pat.*` | Aus Funktionszeigern und MMIO-Aufrufen wird ein geordneter Schreibplan mit 33 Einträgen plus Lesekontrolle. Der Plan schreibt nichts; der Aufrufer hält Forcewake, besitzt die BAR und prüft das Ergebnis. |
 | `xe_lrc.c`, `regs/xe_lrc_layout.h`, `regs/xe_engine_regs.h`, `xe_vm.c`, `instructions/xe_mi_commands.h` | `gpu-prototype/lb_lrc.*` | Aus einer GEM-Allokation mit `iosys_map`-Zugriffen wird ein Layout plus zehn Kontextimage-Dword-Schreibvorgänge, Ringsteuerwort, PPGTT-Wurzeleintrag, erste Ringinstruktion und Kontextdeskriptor in Speicher, den die Kext selbst besitzt. |
+| `xe_pt.c`: `xe_pt_create`, `xe_pt_populate_empty`, `xe_pt_stage_bind_entry`; `xe_vm.c`: `xelp_pde_encode_bo`, `xe_vm_pdp4_descriptor`; `xe_pci.c`: `XE2_GFX_FEATURES` | `gpu-prototype/lb_ppgtt.*` | Aus Buffer-Objekten pro Tabellenebene wird ein begrenzter Pool vom Aufrufer gemappter 4-KiB-Seiten, in dem der Port den fünfstufigen Baum aufbaut. Dazu ein Walker, der die kodierten Einträge wie die GPU auflöst, und eine vollständige Strukturprüfung als Lesekontrolle. |
 | `xe_lrc.c`: `lrc->desc` | `lb_arc_interface_queue_registration` | Die Anfrage trägt jetzt die **GGTT-Adresse** (`lrcGpuAddress`); den Deskriptor setzt der Port zusammen. Vorher hätte ein Client Privilege- und Addressing-Mode-Bits selbst bestimmen können. |
 
 ### PAT: 33 Schreibvorgänge, zwei Bereiche, ein Index
@@ -161,21 +162,56 @@ dort konstant falsch), der Inhalt der WA-BB (die Seite wird reserviert, nichts
 emittiert), die `set_offsets()`-Registerlisten für Save/Restore, MSI-X-Kontextfelder
 sowie PXP, Run-Alone, OA und Parallel-Submission.
 
+### PPGTT: fünf Ebenen für 48 Bit, Wurzel aus der echten Tabelle
+
+`graphics_xe2` setzt `va_bits = 48` und `vm_max_level = 4`. Die Wurzel ist
+also eine Ebene-4-Tabelle, von der unterhalb von 2^48 nur Slot 0 erreichbar
+ist (`xe_pt_shift(4) = 48`); darunter folgen die Ebenen 3 bis 0 mit je 512
+Einträgen. Ohne Scratch-Seite füllt Linux neue Tabellen mit Nullen
+(`xe_pt_populate_empty`), und genau so arbeitet der Port.
+
+`lb_ppgtt_init` nimmt einen Pool von 5 bis 64 Seiten entgegen — DMA-Adressen
+plus CPU-Sicht —, nullt ihn und macht Seite 0 zur Wurzel. `lb_ppgtt_bind`
+übernimmt die Blatteinträge unverändert aus `lb_vm_stage_ptes`, legt fehlende
+Tabellen aus dem Pool an und ist Alles-oder-nichts: Ein belegtes Blatt, ein
+zu kleiner Pool oder ein Blatt mit Bits außerhalb eines einfachen
+4-KiB-Mappings (`DM`, `NULL`, `PS64`, `AE`, reservierte PAT 16 bis 19) wird
+vor dem ersten Schreibzugriff abgewiesen. Ein Blatt, das auf eine
+Tabellenseite des Pools zeigt, wird ebenfalls abgewiesen — sonst könnte die
+GPU ihren eigenen Baum umschreiben.
+
+Zwei Abweichungen sind eigene Regeln, keine Upstream-Fakten: Jeder
+Verzeichniseintrag trägt PAT 2 (Write-Back), während Linux Zwischeneinträge mit
+den unteren zwei PAT-Bits der ersten VMA kodiert; und Riesen-, Kompakt- und
+Scratch-Einträge werden gar nicht erzeugt. Der Wurzeleintrag ist genau der,
+den `lb_lrc_build` als `PDP0` ins Kontextimage schreibt — das prüft ein Test,
+statt eine Testadresse einzusetzen.
+
+Die Lesekontrolle ist doppelt: `lb_ppgtt_translate` dekodiert jeden
+Verzeichniseintrag und akzeptiert nur die kanonische Kodierung einer genutzten
+Tabelle genau eine Ebene tiefer; `lb_ppgtt_verify` läuft iterativ (ohne
+Rekursion auf dem Kernelstack) über den ganzen Baum und meldet Zyklen,
+falsche Ebenen, Einträge außerhalb des Pools, Wurzelslots jenseits von 48 Bit
+und verlorene Blätter mit Tabelle und Slot. Unabhängig davon dekodiert der Test
+die rohen Tabellenbytes mit den aus `xe_gtt_defs.h` gelesenen Bitpositionen
+selbst.
+
 ## Verifikation
 
 | Nachweis | Umfang |
 | --- | --- |
 | `tests/test_arc_port.py` | 31 Tests: **jeder** erwartete Wert wird aus den gepinnten Intel-Quellen geparst und gegen das kompilierte Modul geprüft — alle 32 Tabellenwerte, alle 32 Registeroffsets, die Cache-Indizes, Layout, Dword-Offsets, Steuerworte, Deskriptor, PDE und Ringinstruktion; dazu die Bundle-Form des Apple-Vorbilds |
+| `tests/test_ppgtt.py` | 19 Tests: Ebenenzahl, VA-Breite, Verzeichnis- und Blattbits aus den gepinnten Quellen; Bindungen aus echten `lb_vm_stage_ptes`-Einträgen, unabhängiger Python-Walker, 120 Zufallsbindungen gegen ein Modell, Abweisungen ohne Seiteneffekt, erkannte Manipulationen |
 | `tests/test_arc_interface.py` | 52 Tests, einschließlich der vom LRC-Port zusammengesetzten GuC-Registrierung und des Portberichts von Selector 9 |
 | `tests/test_interface_diff.py` | 13 Tests des Schnittstellenvergleichs gegen dieselben Pins |
 | `tests/test_kernel_build_contract.py` | Kernelflags und Quellenzahl des Kextbuilds, jetzt 16 Kernelquellen |
-| `.github/workflows/interface-diff.yml` | Linux-CI: Quellen holen, Module bauen, alle drei Suiten |
+| `.github/workflows/interface-diff.yml` | Linux-CI: Quellen holen, Module bauen, alle vier Suiten |
 | `.github/workflows/native-build.yml` | Intel-macOS-CI: beide Module in der Host-Bibliothek und im Kextbuild |
 
 Ein Transkriptionsfehler im Port fällt damit im Test auf, nicht erst am Gerät:
 Die Erwartungswerte stehen nicht im Test, sondern werden aus `xe_pat.c`,
 `xe_lrc.c`, `xe_lrc_layout.h`, `xe_engine_regs.h`, `xe_mi_commands.h`,
-`xe_instr_defs.h`, `xe_gtt_defs.h`, `xe_vm.c` und `xe_pci.c` gelesen.
+`xe_instr_defs.h`, `xe_gtt_defs.h`, `xe_vm.c`, `xe_pt.c` und `xe_pci.c` gelesen.
 
 ## Die Spiegelung des Apple-Bundles: Stand und offene Punkte
 
@@ -236,9 +272,10 @@ nachweisbar, und ein Metal-Gerät existiert nicht.
    die erste Messung, die den Port am Zielgerät bestätigen oder widerlegen kann.
 2. LRC-Allokation an den Geräte-DMA-Mapper und den GGTT-Planer binden, damit
    die GGTT-Adressen im Deskriptor echte Reservierungen sind.
-3. PPGTT-Wurzel wirklich aufbauen (vier Ebenen, `va_bits = 48`,
-   `vm_max_level = 4` aus dem Xe2-Feature-Set) und den Wurzeleintrag aus der
-   echten Tabelle statt aus einer Testadresse bilden.
+3. ~~PPGTT-Wurzel wirklich aufbauen~~ — erledigt in `lb_ppgtt.*`, im
+   CPU-Speicher. Offen bleiben die Pool-Seiten aus dem Geräte-DMA-Mapper, die
+   Sichtbarkeit der Tabellenschreibzugriffe für die GPU und die
+   TLB-Invalidierung nach jeder Bindung.
 4. GuC-Ladefolge portieren (DMA-Register, Statuspolling, Authentifizierung),
    dann Registrierung und Submit mit echtem Fenceabschluss.
 5. Erst danach die Display- und Metal-Seite, für die der öffentliche

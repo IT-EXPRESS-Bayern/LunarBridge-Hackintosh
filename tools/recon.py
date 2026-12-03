@@ -61,13 +61,14 @@ KEXT_CANDIDATES = (
 LIBRARY_SOURCES = ('gpu-prototype/lb_gpu_memory.cpp', 'gpu-prototype/lb_ggtt_plan.cpp',
                    'gpu-prototype/lb_guc_transport.cpp', 'gpu-prototype/lb_guc_scheduler.cpp',
                    'gpu-prototype/lb_arc_interface.cpp', 'gpu-prototype/lb_xe2_pat.cpp',
-                   'gpu-prototype/lb_lrc.cpp')
+                   'gpu-prototype/lb_lrc.cpp', 'gpu-prototype/lb_ppgtt.cpp')
 # The host-test library: the same modules plus the IOKit-facing code behind its
 # fake adapters. Mirrors gpu-prototype/build_gpu.py without the Windows entry.
 HOST_SOURCES = ('gpu-prototype/lnl_platform.cpp', 'gpu-prototype/lb_diagnostics.cpp',
                 'gpu-prototype/lb_gpu_memory.cpp', 'gpu-prototype/lb_ggtt_plan.cpp',
                 'gpu-prototype/lb_xe2_pat.cpp', 'gpu-prototype/lb_lrc.cpp',
-                'gpu-prototype/lb_arc_interface.cpp', 'gpu-prototype/lb_guc_transport.cpp',
+                'gpu-prototype/lb_ppgtt.cpp', 'gpu-prototype/lb_arc_interface.cpp',
+                'gpu-prototype/lb_guc_transport.cpp',
                 'gpu-prototype/lb_guc_scheduler.cpp', 'gpu-prototype/lb_guc_firmware.cpp',
                 'gpu-prototype/lb_forcewake.cpp', 'native/LBDMAContext.cpp',
                 'native/LBDMAQuarantine.cpp', 'tests/dma_adapter_fake.cpp',
@@ -80,6 +81,7 @@ HOST_LIBRARY_ENVIRONMENT = ('LB_HOST_LIBRARY', 'LB_FORCEWAKE_LIBRARY',
 TEST_SUITES = (
     ('arc_interface', 'tests/test_arc_interface.py', 'modules:positional'),
     ('arc_port', 'tests/test_arc_port.py', 'modules:positional'),
+    ('ppgtt', 'tests/test_ppgtt.py', 'modules:positional'),
     ('interface_diff', 'tests/test_interface_diff.py', 'modules:positional'),
     ('guc_scheduler', 'tests/test_guc_scheduler.py', 'modules:positional'),
     ('ggtt_plan', 'tests/test_ggtt_plan.py', 'modules:--library'),
@@ -114,8 +116,9 @@ PORT_COVERAGE = {
             'the plan is never written: no readback from a loaded driver'),
     'lrc': (('gpu-prototype/lb_lrc.cpp',),
             'the context image is built in RAM and never submitted'),
-    'pagetables': (('gpu-prototype/lb_ggtt_plan.cpp',),
-                   'GGTT entries are planned; no 4-level PPGTT root is built'),
+    'pagetables': (('gpu-prototype/lb_ggtt_plan.cpp', 'gpu-prototype/lb_ppgtt.cpp'),
+                   'GGTT entries are planned and the PPGTT tree is built and read back in CPU '
+                   'memory; no GPU has walked it and no TLB invalidation exists'),
     'forcewake': (('gpu-prototype/lb_forcewake.cpp', 'native/LBForceWakeAdapter.cpp'),
                   'the handshake stays behind the opt-in probe and is unqualified'),
     'guc': (('gpu-prototype/lb_guc_transport.cpp', 'gpu-prototype/lb_guc_scheduler.cpp',
@@ -736,7 +739,7 @@ def findings(record: dict) -> list[dict]:
             {'coverage': coverage,
              'guc_firmware_version': (extract['facts'].get('guc', {})
                                       .get('lunarlake_guc_version', {}).get('value'))},
-            'order: PPGTT root over the GGTT planner, then the GuC load sequence '
+            'order: the GuC load sequence '
             '(RSA upload, DMA_CTRL, GUC_STATUS poll), each with its own readback test')
 
     apple = record.get('appledriver', {})

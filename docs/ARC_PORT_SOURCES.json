@@ -11,7 +11,8 @@
   "scope": "Hardware contracts of the Linux Arc 130V driver re-expressed as CPU-side plans for a macOS kernel extension. No Linux source file is vendored, no kernel module is loaded, and no Apple driver binary is read or redistributed.",
   "ported_modules": {
     "gpu-prototype/lb_xe2_pat.cpp": "Lunar Lake PAT entry table, register offsets, ordered write plan and readback check, re-expressed as CPU data instead of MMIO calls.",
-    "gpu-prototype/lb_lrc.cpp": "Xe2 render/compute LRC allocation layout, context-image dword writes, ring control word, PPGTT root entry, first ring instruction and context descriptor, built into caller-owned memory."
+    "gpu-prototype/lb_lrc.cpp": "Xe2 render/compute LRC allocation layout, context-image dword writes, ring control word, PPGTT root entry, first ring instruction and context descriptor, built into caller-owned memory.",
+    "gpu-prototype/lb_ppgtt.cpp": "Xe2 five-level PPGTT tree (va_bits 48, vm_max_level 4) built from a caller-owned pool of DMA-mapped table pages: zeroed tables, write-back directory entries, staged 4 KiB leaves, the root entry the LRC publishes, and a translating walker plus a full structural check as the readback."
   },
   "not_ported": [
     "Indirect ring state: no graphics descriptor at this pin enables it.",
@@ -23,7 +24,8 @@
     "Every actual MMIO write, GGTT binding, firmware load and submission.",
     "Execlist submission (RCU_MODE with RCU_MODE_CCS_ENABLE for compute, the write barrier before the MMIO writes, RING_HWS_PGA) and the software context id it ORs into the descriptor.",
     "Parallel scratch and GuC work-queue area inside the PPHWSP page.",
-    "Runtime ring accessors: ring_space, ring_head, ring_is_idle and tail publication."
+    "Runtime ring accessors: ring_space, ring_head, ring_is_idle and tail publication.",
+    "Scratch pages, huge (2 MiB / 1 GiB) and compact 64 KiB entries, unbind and page-table reclaim, and the GT TLB invalidation after a bind."
   ],
   "verification": {
     "tests": "tests/test_arc_port.py parses these files and compares the parsed values against the compiled module; expectations are not written into the test.",
@@ -406,6 +408,27 @@
             34
           ],
           "role": "page-entry present and write bits"
+        },
+        {
+          "pattern": "#define XE_PPGTT_PTE_PAT0",
+          "lines": [
+            21
+          ],
+          "role": "leaf PAT bits 3, 4, 7, 62 and 61"
+        },
+        {
+          "pattern": "#define XE_PPGTT_PTE_DM",
+          "lines": [
+            29
+          ],
+          "role": "device-memory bit refused in a system-memory leaf"
+        },
+        {
+          "pattern": "#define XE_PTE_NULL",
+          "lines": [
+            32
+          ],
+          "role": "null-page bit refused in a staged leaf"
         }
       ]
     },
@@ -437,6 +460,44 @@
             2086
           ],
           "role": "the root uses the write-back PAT index"
+        }
+      ]
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/xe_pt.c",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_pt.c",
+      "bytes": 72497,
+      "sha256": "5878a7ff720444261869b7765ed86f199de15368b0dab465572507549f7cc191",
+      "license": "MIT",
+      "copyright": "Copyright 2022 Intel Corporation",
+      "citations": [
+        {
+          "pattern": "^static u64 __xe_pt_empty_pte",
+          "lines": [
+            60
+          ],
+          "role": "without scratch an empty entry is zero"
+        },
+        {
+          "pattern": "^void xe_pt_populate_empty",
+          "lines": [
+            159
+          ],
+          "role": "new tables are zero-filled when the VM has no scratch page"
+        },
+        {
+          "pattern": "^unsigned int xe_pt_shift",
+          "lines": [
+            187
+          ],
+          "role": "address bits covered per level"
+        },
+        {
+          "pattern": "pte = vm->pt_ops->pde_encode_bo\\(xe_child->bo, 0, pat_index\\)",
+          "lines": [
+            619
+          ],
+          "role": "upstream encodes intermediate entries with the VMA PAT; this port uses write-back"
         }
       ]
     },
@@ -475,6 +536,13 @@
             693
           ],
           "role": "where the unset feature would be read"
+        },
+        {
+          "pattern": "\\.vm_max_level = 4, \\\\",
+          "lines": [
+            110
+          ],
+          "role": "Xe2 page-table root at level 4 for a 48-bit space"
         }
       ]
     },

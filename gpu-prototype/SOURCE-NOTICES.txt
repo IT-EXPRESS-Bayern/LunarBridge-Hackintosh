@@ -52,6 +52,12 @@ is vendored, and the full citation list is in ../docs/ARC_PORT_SOURCES.json.
 These modules write no register, bind no GGTT page, upload no firmware and
 submit nothing: they produce plans and context images in CPU memory.
 
+lb_ppgtt.cpp ports the Xe2 page-table tree from MIT-licensed xe_pt.c
+(Copyright 2022 Intel), xe_vm.c, xe_pci.c and regs/xe_gtt_defs.h: level
+count, per-level shifts, zero-filled tables and the directory and leaf
+encodings. It builds the tree in caller-owned CPU memory and reads it back;
+it maps no DMA, flushes no cache and invalidates no TLB.
+
 LunarLakePCIProbe.cpp uses separately licensed MacKernelSDK IOKit headers.
 The SDK is an external build dependency. Its headers retain their own licenses.
 Compiled object files are not executable or installable kexts.

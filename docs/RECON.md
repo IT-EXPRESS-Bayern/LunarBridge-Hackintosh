@@ -60,14 +60,14 @@ und das LRC-Layout.
 
 ## Was der Lauf beweist — und was nicht
 
-Er beweist: die Module bauen mit `-Werror`, alle 23 Suiten (561 Tests) laufen
+Er beweist: die Module bauen mit `-Werror`, alle 24 Suiten (590 Tests) laufen
 durch, die kompilierte Tabelle deckt sich mit den gepinnten Quellen, und jeder
 Zahlenwert im Port lässt sich auf eine Zeile Upstream zurückführen.
 
 Er beweist **nicht**: irgendetwas über Hardware. `R99` steht in jedem Bericht
 und sagt genau das: kein Register geschrieben, keine Queue registriert, kein
 Metal-Gerät erzeugt. Die Reihenfolge der nächsten Schritte steht als `next_step`
-an `R14` — PPGTT-Wurzel über dem GGTT-Planer, dann die GuC-Ladesequenz
+an `R14` — die GuC-Ladesequenz
 (RSA-Upload, `DMA_CTRL`, `GUC_STATUS`-Poll), jeweils mit eigenem
 Readback-Test.
 
