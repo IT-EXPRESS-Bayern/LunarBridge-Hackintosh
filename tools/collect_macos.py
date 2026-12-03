@@ -31,6 +31,10 @@ def filtered_registry(nodes):
                    'LBEnableDMAPreparation', 'LBDMAMappingVerifiedOnTarget', 'LBDMATeardownQuarantined',
                    'LBDMAQuarantineSlots', 'LBDMAResourcesDrained', 'LBEnableForceWakeProbe', 'LBEnablePATProgramming', 'LBPATStatus',
                    'LBPATProgrammedAndVerified', 'LBPATSemaphoreAcquires', 'LBPATFirstMismatch',
+                   'LBEnableGuCLoad', 'LBGuCBringupStage', 'LBGuCBringupStatus', 'LBGuCLoaded',
+                   'LBGuCState', 'LBGuCBootrom', 'LBGuCUkernel', 'LBGuCAuth', 'LBGuCFailedStep',
+                   'LBGuCWopcmSize', 'LBGGTTPtesWritten', 'LBGGTTOccupiedPTE',
+                   'LBGuCResourcesQuarantined',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = {key: value for key, value in nodes.items() if key in allowed and

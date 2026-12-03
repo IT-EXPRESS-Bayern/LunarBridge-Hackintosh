@@ -169,6 +169,8 @@ extern "C" {
 // ukernel READY code, error on any terminal ukernel or boot ROM failure code,
 // pending otherwise.
 LNL_API uint32_t lb_guc_load_status(uint32_t status, LBGucLoadStatus *out);
+// The register set a GuC load plan may touch; native adapters filter with it.
+LNL_API int lb_guc_load_register_allowed(uint32_t offset);
 // Build the ordered load plan for the primary GT. The firmware image is
 // parsed here with lb_guc_parse_css() rather than trusted from the caller; its
 // RSA bytes are copied into the plan when the key fits the 64 scratch

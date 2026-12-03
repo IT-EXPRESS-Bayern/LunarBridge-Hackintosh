@@ -9,6 +9,8 @@
 #endif
 #include "../gpu-prototype/lb_forcewake.h"
 #include "../gpu-prototype/lb_xe2_pat.h"
+#include "../gpu-prototype/lb_ggtt_plan.h"
+#include "../gpu-prototype/lb_guc_load.h"
 #include "../gpu-prototype/lb_diagnostics.h"
 
 // A sleepable service lock serializes all calls. This adapter owns the BAR
@@ -16,6 +18,18 @@
 // It never changes PCI command, power state, firmware, GGTT or engine registers.
 // With the separate PAT opt-in it also programs the graphics-GT PAT table, and
 // only inside the held wake: the PAT offsets and MCR steering open for that run.
+// Where a GuC bring-up stopped; status holds that stage's own result code.
+enum LBBringupStage : uint32_t {
+    LBBringupNone = 0, LBBringupOpen = 1, LBBringupPreflight = 2, LBBringupIdentity = 3,
+    LBBringupWake = 4, LBBringupPat = 5, LBBringupGgtt = 6, LBBringupLoadPlan = 7,
+    LBBringupLoad = 8, LBBringupRelease = 9, LBBringupDone = 10
+};
+struct LBGucBringup {
+    uint32_t stage, status, wopcmSize, wopcmOffset;
+    LBGgttRun ggtt;
+    LBGucLoadRun load;
+};
+
 class LBForceWakeAdapter {
     IOPCIDevice *_pci = nullptr;
     IOService *_owner = nullptr;
@@ -26,10 +40,15 @@ class LBForceWakeAdapter {
     LBForceWakeState _wake{};
     LBForceWakeInfo _info{};
     bool _opened = false;
-    bool _patWindow = false;
+    bool _patWindow = false, _gucWindow = false;
     uint32_t _patStatus = LB_PAT_NOT_ATTEMPTED;
     LBPatRun _patRun{};
     void programPat();
+    bool open(IOPCIDevice *, IOService *, uint64_t minimumBar);
+    bool read64(uint64_t offset, uint64_t *value);
+    bool write64(uint64_t offset, uint64_t value);
+    static bool read64Thunk(void *, uint64_t, uint64_t *);
+    static bool write64Thunk(void *, uint64_t, uint64_t);
     bool guard(uint32_t offset);
     bool read32(uint32_t offset, uint32_t *value);
     bool write32(uint32_t offset, uint32_t value);
@@ -46,6 +65,11 @@ public:
     void sample(IOPCIDevice *, IOService *, bool forcewake, LBDeviceSnapshot *,
                 bool programPat = false);
     uint32_t reset();
+    // One session after sample(): wake, PAT, GGTT bind of a mapped firmware
+    // image, GuC load, release. Binding and plan scratch live on the heap.
+    void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
+                    const void *firmware, uint32_t firmwareBytes, LBGucLoadPlan *scratch,
+                    LBGucBringup *out);
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }
     uint32_t patStatus() const { return _patStatus; }

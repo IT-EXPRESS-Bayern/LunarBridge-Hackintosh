@@ -214,3 +214,38 @@ extern "C" uint32_t lb_ggtt_execute(const LBGgttPlan *plan, const LBForceWakeSta
     *out = run;
     return result;
 }
+
+extern "C" uint32_t lb_ggtt_bind_prepare(LBGgttBinding *b, uint32_t owner,
+                                        const LBDmaSegment *segments, uint32_t count,
+                                        uint64_t ggttAddress, uint64_t mappedBarBytes) {
+    if (!b || !valid_span(b, sizeof(*b)) || !segments || !count || count > LB_GGTT_MAX_WRITES ||
+        !valid_span(segments, uint64_t(count) * sizeof(LBDmaSegment)) || !owner ||
+        (ggttAddress & (LB_GPU_PAGE - 1))) return LBVmInput;
+    if (overlap(b, sizeof(*b), segments, uint64_t(count) * sizeof(LBDmaSegment))) return LBGgttAliasing;
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (segments[i].bytes > LB_VM_MAX_BUFFER - bytes) return LBVmRange;
+        bytes += segments[i].bytes;
+    }
+    if (ggttAddress < LB_GGTT_RESERVED_LOW || ggttAddress >= LB_GGTT_GUC_TOP ||
+        bytes > LB_GGTT_GUC_TOP - ggttAddress) return LBGgttWindowInvalid;
+    *b = LBGgttBinding{};
+    LBVmMapping source{}, target{};
+    uint32_t status = lb_vm_init(&b->source, owner, 65536, 16 * 1024 * 1024);
+    if (!status) status = lb_vm_reserve(&b->source, owner, bytes, LB_GGTT_XE2_WB_PAT, 1, &source);
+    if (!status) status = lb_vm_stage_ptes(&b->source, owner, source.token, segments, count,
+                                           b->staged, LB_GGTT_MAX_WRITES);
+    if (!status) status = lb_vm_init(&b->ggtt, owner, ggttAddress, ggttAddress + bytes);
+    if (!status) status = lb_vm_reserve(&b->ggtt, owner, bytes, LB_GGTT_XE2_WB_PAT, 1, &target);
+    if (!status && target.gpuAddress != ggttAddress) status = LBGgttWindowInvalid;
+    if (status) { *b = LBGgttBinding{}; return status; }
+    LBGgttWindow window{mappedBarBytes, LB_GGTT_GSM_BAR_OFFSET, LB_GGTT_GSM_BYTES,
+                        LB_GGTT_RESERVED_LOW, LB_GGTT_GUC_TOP, LB_GGTT_PLAN_ABI,
+                        uint32_t(sizeof(LBGgttWindow)), LB_GGTT_SPACE_GLOBAL,
+                        LB_GGTT_XE2_WB_PAT, LB_GGTT_XE2_WB_PAT_VALUE, {0, 0, 0}};
+    status = lb_ggtt_build_plan(&b->source, source.token, &b->ggtt, target.token, owner,
+                                segments, count, b->staged, uint32_t(bytes / LB_GPU_PAGE),
+                                &window, &b->plan, sizeof(b->plan));
+    if (status) *b = LBGgttBinding{};
+    return status;
+}

@@ -102,6 +102,19 @@ extern "C" LNL_API uint32_t lb_ggtt_build_plan(
     const uint64_t *stagedPpgtt, uint32_t stagedCount,
     const LBGgttWindow *window, LBGgttPlan *out, uint32_t outputBytes);
 
+// One device-mapper buffer bound at a fixed GGTT address: a source arena with
+// the PAT2 write-back mapping, a GLOBAL arena that starts exactly at
+// ggttAddress, their staged PTEs and the resulting plan. ~9 KiB: kernel
+// callers keep it on the heap, never on the stack.
+struct LBGgttBinding {
+    LBVmArena source, ggtt;
+    uint64_t staged[LB_GGTT_MAX_WRITES];
+    LBGgttPlan plan;
+};
+extern "C" LNL_API uint32_t lb_ggtt_bind_prepare(LBGgttBinding *binding, uint32_t owner,
+                                                const LBDmaSegment *segments, uint32_t count,
+                                                uint64_t ggttAddress, uint64_t mappedBarBytes);
+
 // Writes a plan's PTEs under a held primary-GT forcewake lease. Every target
 // entry must read back as not present first, or nothing is written
 // (LBGgttOccupied: the slot belongs to firmware or another owner). Then the

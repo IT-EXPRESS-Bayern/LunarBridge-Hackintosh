@@ -18,6 +18,41 @@ Der eigene Shaderbaustein samt nachgewiesener Herkunft ist in [gpu-toolchain](..
 
 `LBEnablePATProgramming=true` (Build-Flag `--pat-program`, schaltet Forcewake-Probe und MMIO-Lesen mit ein) programmiert innerhalb des gehaltenen Wakes die 33 PAT-Register des Grafik-GT über `lb_xe2_pat_execute`: pro Schreib- und Lesezugriff wird `STEER_SEMAPHORE` (`0xFD0`) wie `mcr_lock()` in `xe_gt_mcr.c` höchstens 10 µs ohne Schlafen gepollt und danach mit `1` freigegeben; gelesen wird über `MTL_MCR_SELECTOR` (`0xFD4`) mit Gruppe 0, Instanz 0 und gesetztem `MCR_MULTICAST`. Der Adapter öffnet diese Offsets nur für die Dauer des Laufs. Ergebnis: `LBPATStatus` (0 = programmiert und zurückgelesen), `LBPATProgrammedAndVerified`, `LBPATSemaphoreAcquires`, `LBPATFirstMismatch`.
 
+### GuC-Bring-up (`LBEnableGuCLoad`, Build-Flag `--guc-load`)
+
+Schaltet Forcewake-Probe und PAT mit ein. Nach `start()` fordert der Kext über
+`OSKextRequestResource` die Datei `Contents/Resources/lnl_guc_70.bin` an. Sie
+wird **nicht** mitgeliefert: Sie stammt aus `linux-firmware` (`xe/lnl_guc_70.bin`,
+Intel-Firmwarelizenz) und muss vor dem Laden in das Bundle kopiert werden.
+Der Kext-Daemon liefert Ressourcen nur für Kexts mit Bundle auf der Platte; ein
+rein über OpenCore `Kernel/Add` injizierter Kext bekommt die Datei so nicht
+(`LBGuCBringupStage=1` mit dem `OSReturn` als Status). Ein Upload über den
+User-Client ist der nächste Schritt.
+
+Ablauf in genau einer Sitzung unter dem gehaltenen Haupt-GT-Wake:
+
+1. Image in einen seitenweise ausgerichteten Puffer kopieren, über den
+   Geräte-Mapper des PCI-Providers mappen (`LBDMAContext`), PAT2-Quell- und
+   globale GGTT-Arena bei `0xFE000000` vorbereiten (`lb_ggtt_bind_prepare`).
+2. BAR mit vollem GSM mappen, Preflight, GMD-Grafikversion muss 20.04 sein.
+3. Forcewake holen, PAT programmieren und zurücklesen.
+4. GGTT-Einträge schreiben (`lb_ggtt_execute`, verweigert bei belegten Zeilen),
+   Barriere, TLB-Invalidierung.
+5. WOPCM-Register lesen, Ladeplan bauen, `lb_guc_load_execute` ausführen.
+6. Forcewake immer freigeben, Mapping schließen.
+
+Die 14 Bootparameter bleiben vorerst null (kein ADS, Log oder CT-Puffer). Ein
+erfolgreicher RSA-Check und uCode-Start ist an `LBGuCBootrom`/`LBGuCUkernel`
+ablesbar, auch wenn der uKernel danach mangels ADS mit einem Fehlercode stehen
+bleibt. Sobald eine GGTT-Zeile geschrieben wurde, werden Image, Mapping und
+Bindung nie mehr freigegeben (`LBGuCResourcesQuarantined`).
+
+Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
+3 Identität, 4 Wake, 5 PAT, 6 GGTT, 7 Ladeplan, 8 Laden, 9 Freigabe,
+10 fertig), `LBGuCBringupStatus`, `LBGuCLoaded`, `LBGuCState`, `LBGuCBootrom`,
+`LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
+`LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`.
+
 Die tatsächlichen GMD-Werte müssen Grafik-IP `2004` und Media-IP `2000` ergeben. Ein **tatsächlich gelesener** Media-GMD-Wert null gilt als fused-off. Ein ausgefallener Media-Read wird niemals als null ausgegeben. Unerwartete IPs und All-ones-MMIO werden abgewiesen.
 
 Der Main-GT-Request verwendet Control `0xA188` mit maskierten Werten `0x10001` für Get und `0x10000` für Put. Die ACK stammt von `0xDFC`, Kernelrequestor-Bit 0. Vorhandenes Control- oder ACK-Bit 0 wird als fremde Anforderung behandelt; es wird nicht übernommen oder freigegeben. Andere Requestorbits bleiben erhalten. Get und Put haben jeweils eine 50-ms-ACK-Frist, zusätzlich eine feste Pollgrenze; die Frist wird vor und nach jedem Read kontrolliert. Ein verspäteter ACK bestätigt keinen Erfolg. Thread-Descheduling kann die tatsächliche Laufzeit verlängern; es erzeugt keinen falschen rechtzeitigen ACK.

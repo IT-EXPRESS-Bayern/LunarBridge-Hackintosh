@@ -67,9 +67,10 @@ Zahlenwert im Port lässt sich auf eine Zeile Upstream zurückführen.
 Er beweist **nicht**: irgendetwas über Hardware. `R99` steht in jedem Bericht
 und sagt genau das: kein Register geschrieben, keine Queue registriert, kein
 Metal-Gerät erzeugt. Die Reihenfolge der nächsten Schritte steht als `next_step`
-an `R14` — ein Lauf auf dem Zielgerät mit `LBEnablePATProgramming` für die
-erste PAT-Lesekontrolle, dann die GGTT-Bindung des GuC-Images, damit der Kext
-`lb_guc_load_execute` aufrufen kann, danach die Registrierung der CT-Puffer.
+an `R14` — ein Lauf auf dem Zielgerät mit `--guc-load` für die ersten
+PAT-, GGTT- und GuC-Statuswerte, ein Firmware-Upload über den User-Client für
+per OpenCore injizierte Kexts, danach ADS, Log und CT-Puffer als
+GuC-Bootparameter.
 
 ## Die Befund-Kennungen
 

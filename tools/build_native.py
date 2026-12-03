@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--debug-log', action='store_true')
     parser.add_argument('--mmio-read', action='store_true', help='Opt in to the guarded one-time GMD register sample')
     parser.add_argument('--dma-prepare', action='store_true', help='Opt in to device-mapper DMA preparation; no GPU binding or submission')
+    parser.add_argument('--guc-load', action='store_true', help='Opt in to the GuC bring-up: PAT, GGTT bind and load of Contents/Resources/lnl_guc_70.bin (not shipped)')
     parser.add_argument('--pat-program', action='store_true', help='Opt in to programming and reading back the graphics-GT PAT inside the forcewake probe')
     parser.add_argument('--forcewake-probe', action='store_true', help='Opt in to a bounded main-GT wake/release handshake; includes LNL GMD read flush writes')
     args = parser.parse_args()
@@ -38,7 +39,7 @@ def main():
     sources = [root/'gpu-prototype/lnl_platform.cpp', root/'gpu-prototype/lb_diagnostics.cpp',
                root/'gpu-prototype/lb_gpu_memory.cpp', root/'gpu-prototype/lb_ggtt_plan.cpp',
                root/'gpu-prototype/lb_guc_transport.cpp', root/'gpu-prototype/lb_guc_scheduler.cpp',
-               root/'gpu-prototype/lb_guc_firmware.cpp',
+               root/'gpu-prototype/lb_guc_firmware.cpp', root/'gpu-prototype/lb_guc_load.cpp',
                root/'gpu-prototype/lb_xe2_pat.cpp', root/'gpu-prototype/lb_lrc.cpp',
                root/'gpu-prototype/lb_arc_interface.cpp',
                root/'gpu-prototype/lb_forcewake.cpp', root/'native/LBForceWakeAdapter.cpp',
@@ -70,9 +71,10 @@ def main():
     info = plistlib.loads((root/'native/Info.plist').read_bytes())
     personality = info['IOKitPersonalities']['LunarBridgeArc130VSamsungDiagnostic']
     personality['LBDebugLogging'] = args.debug_log
-    personality['LBEnableMMIORead'] = args.mmio_read or args.forcewake_probe or args.pat_program
-    personality['LBEnableForceWakeProbe'] = args.forcewake_probe or args.pat_program
-    personality['LBEnablePATProgramming'] = args.pat_program
+    personality['LBEnableMMIORead'] = args.mmio_read or args.forcewake_probe or args.pat_program or args.guc_load
+    personality['LBEnableForceWakeProbe'] = args.forcewake_probe or args.pat_program or args.guc_load
+    personality['LBEnablePATProgramming'] = args.pat_program or args.guc_load
+    personality['LBEnableGuCLoad'] = args.guc_load
     personality['LBEnableDMAPreparation'] = args.dma_prepare
     (kext/'Contents/Info.plist').write_bytes(plistlib.dumps(info, sort_keys=False))
     report = {'artifact': 'LunarBridge.kext', 'stage': 'unsigned native diagnostic build',
@@ -104,6 +106,7 @@ def main():
                     'gpu-prototype/lb_lrc.cpp', 'gpu-prototype/lb_lrc.h',
                     'gpu-prototype/lb_arc_interface.cpp', 'gpu-prototype/lb_arc_interface.h',
                     'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_firmware.h',
+                    'gpu-prototype/lb_guc_load.cpp', 'gpu-prototype/lb_guc_load.h',
                     'tools/build_native.py')
     reference = {key: report[key] for key in ('source_commit', 'macos_version', 'compiler_version',
                  'entry_glue', 'binary_sha256', 'mmio_enabled', 'debug_logging', 'dma_preparation_enabled',

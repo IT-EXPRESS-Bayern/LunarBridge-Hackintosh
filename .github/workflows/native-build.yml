@@ -52,7 +52,7 @@ jobs:
       - name: Check forcewake production code using explicit host doubles
         run: |
           mkdir -p build/forcewake
-          xcrun clang++ -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -DLB_FORCEWAKE_HOST_TEST -dynamiclib gpu-prototype/lnl_platform.cpp gpu-prototype/lb_diagnostics.cpp gpu-prototype/lb_forcewake.cpp gpu-prototype/lb_xe2_pat.cpp native/LBForceWakeAdapter.cpp tests/forcewake_adapter_fake.cpp -o build/forcewake/libforcewake.dylib
+          xcrun clang++ -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -DLB_FORCEWAKE_HOST_TEST -dynamiclib gpu-prototype/lnl_platform.cpp gpu-prototype/lb_diagnostics.cpp gpu-prototype/lb_forcewake.cpp gpu-prototype/lb_xe2_pat.cpp gpu-prototype/lb_gpu_memory.cpp gpu-prototype/lb_ggtt_plan.cpp gpu-prototype/lb_guc_firmware.cpp gpu-prototype/lb_guc_load.cpp native/LBForceWakeAdapter.cpp tests/forcewake_adapter_fake.cpp -o build/forcewake/libforcewake.dylib
           LB_FORCEWAKE_LIBRARY="$PWD/build/forcewake/libforcewake.dylib" python3 tests/test_forcewake.py -v
           python3 tests/test_forcewake_adapter.py --library build/forcewake/libforcewake.dylib
           python3 -m unittest discover -s gpu-toolchain/tests -p test_xe2_shader.py -v

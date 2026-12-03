@@ -336,3 +336,5 @@ extern "C" uint32_t lb_guc_load_execute(const LBGucLoadPlan *plan, const LBForce
     *out = run;
     return run.result;
 }
+
+extern "C" int lb_guc_load_register_allowed(uint32_t offset) { return allowed_offset(offset); }

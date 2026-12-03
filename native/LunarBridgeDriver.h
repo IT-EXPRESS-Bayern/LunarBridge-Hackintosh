@@ -5,6 +5,7 @@
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLocks.h>
+#include <libkern/OSKextLib.h>
 #include "../gpu-prototype/lb_diagnostics.h"
 #include "LBDMAContext.h"
 #include "LBDMAQuarantine.h"
@@ -22,7 +23,20 @@ class LunarBridgePCI : public IOService {
     uint64_t _reservedBytes = 0;
     uint32_t _clients = 0, _nextClient = 1, _printed = 0;
     bool _stopping = true, _verbose = false, _dmaProbe = false;
+    // GuC bring-up (LBEnableGuCLoad). Once a GGTT entry may point at the
+    // image, its pages, mapping and binding are never freed (quarantined).
+    OSKextRequestTag _gucRequest = kOSKextRequestTagInvalid;
+    IOBufferMemoryDescriptor *_gucImage = nullptr;
+    LBDMAContext *_gucDma = nullptr;
+    LBGgttBinding *_gucBinding = nullptr;
+    LBGucLoadPlan *_gucPlan = nullptr;
+    LBGucBringup _bringup{};
+    bool _gucQuarantined = false;
     void publishSnapshot();
+    void publishBringup();
+    void bringUpGuc(const void *firmware, uint32_t bytes);
+    void freeGucResources();
+    static void gucResourceArrived(OSKextRequestTag, OSReturn, const void *, uint32_t, void *);
 public:
     bool init(OSDictionary *dictionary = nullptr) override;
     bool start(IOService *provider) override;

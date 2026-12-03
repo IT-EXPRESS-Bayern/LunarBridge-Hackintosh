@@ -179,6 +179,18 @@ uint32_t LBAdapterRead32(uintptr_t base, uint32_t offset) {
     return model.ack;
 }
 
+// The sample scenarios never open the GSM; any 64-bit access is a violation.
+uint64_t LBAdapterRead64(uintptr_t base, uint64_t) {
+    checkAccess(base);
+    ++model.badRegister;
+    return UINT64_MAX;
+}
+bool LBAdapterWrite64(uintptr_t base, uint64_t, uint64_t) {
+    checkAccess(base);
+    ++model.badRegister;
+    return false;
+}
+
 bool LBAdapterWrite32(uintptr_t base, uint32_t offset, uint32_t value) {
     checkAccess(base);
     if (offset == LB_LNL_READ_FLUSH) {
