@@ -275,6 +275,16 @@ deaktiviert, 3 deregistriert, 4 LRC neu, 5 registriert, 6 aktiviert, 7 bereit
 `LBUserSubmitRecoveryExchanges` hält die fünf CT-Austausche. Antwortet der GuC
 auf das Disable nicht, bleibt die Queue gesperrt; ein GT-Reset fehlt noch.
 
+Für die Fehlersuche liest der Treiber vor dem Stoppen den Zustand der Engine
+(`LBUserSubmitHangState`): 20 Ring- und Fehlerregister aus
+`regs/xe_engine_regs.h` (HEAD, TAIL, START, CTL, ACTHD, BBADDR, DMA_FADD,
+IPEHR, INSTDONE, EIR, EMR, ESR, Execlist-Status, MODE, HWS_PGA, MI_MODE,
+Kontext-Zeitstempel) und `GUC_STATUS`. Dieselben Werte stehen nach jedem
+Bring-up für RCS und CCS in `LBRCSState` und `LBCCSState`, ob die Jobs
+gelaufen sind oder nicht; der Sammler dekodiert sie (`…Decoded`). Gelesen wird
+unter dem Haupt-GT-Wake; ist die Render-Domäne gerade abgeschaltet, können
+Werte null sein.
+
 Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
 Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
 (Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/

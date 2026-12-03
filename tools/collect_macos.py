@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import platform
 import plistlib
+import struct
 import subprocess
 import sys
 
@@ -46,6 +47,10 @@ def decode_log_state(data):
     return result
 
 
+ENGINE_SNAPSHOT_FIELDS = ('ring_head', 'ring_tail', 'ring_start', 'ring_ctl', 'acthd', 'acthd_udw',
+                          'bbaddr', 'bbaddr_udw', 'dma_fadd', 'ipehr', 'instdone', 'eir', 'emr', 'esr',
+                          'execlist_status_lo', 'execlist_status_hi', 'ring_mode', 'hws_pga', 'mi_mode',
+                          'ctx_timestamp')
 TOPOLOGY_FIELDS = ('fuse4', 'mirrorFuse3', 'euEnable', 'geometryDssRaw', 'computeDssRaw',
                    'geometryDss', 'computeDss', 'euPerDss', 'ccsMask', 'l3NodeMask',
                    'l3BankPattern', 'l3Banks', 'totalEus')
@@ -80,6 +85,14 @@ def decode_properties(properties):
         if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
             properties[key + 'Decoded'] = {
                 name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    for key in ('LBUserSubmitHangState', 'LBRCSState', 'LBCCSState'):
+        raw = properties.get(key)
+        if isinstance(raw, bytes) and len(raw) == 16 + 4 * len(ENGINE_SNAPSHOT_FIELDS):
+            base, count, guc_status, _ = struct.unpack_from('<4I', raw)
+            values = struct.unpack_from(f'<{len(ENGINE_SNAPSHOT_FIELDS)}I', raw, 16)
+            properties[key + 'Decoded'] = {
+                'base': f'0x{base:x}', 'guc_status': f'0x{guc_status:08x}',
+                **{name: f'0x{value:08x}' for name, value in zip(ENGINE_SNAPSHOT_FIELDS[:count], values)}}
     raw = properties.get('LBUserSubmitRecoveryExchanges')
     size = 4 * len(CT_EXCHANGE_FIELDS)
     if isinstance(raw, bytes) and len(raw) == 5 * size:
@@ -152,6 +165,7 @@ def filtered_registry(nodes):
                    'LBUserSubmitCompleted', 'LBQueueRecoveryCount', 'LBUserSubmitRecoveryStep',
                    'LBUserSubmitRecoveryStatus', 'LBUserSubmitRecoveryScheduler',
                    'LBUserSubmitRecoveryExchanges', 'LBQueueRecovered',
+                   'LBUserSubmitHangState', 'LBRCSState', 'LBCCSState',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and

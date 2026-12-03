@@ -382,6 +382,7 @@ IOReturn LunarBridgePCI::submitUserBatch(uint32_t queue, LBDMAContext *dma, cons
         setProperty("LBUserSubmitRecoveryScheduler", recovery.schedulerStatus, 32);
         setProperty("LBUserSubmitRecoveryExchanges", &recovery.policy, 5 * sizeof(recovery.policy));
         setProperty("LBQueueRecovered", recovery.step == 7);
+        setProperty("LBUserSubmitHangState", &_userSubmit.hang, sizeof(_userSubmit.hang));
     }
     IOLockLock(_lock);
     _gucBusy = false;
@@ -496,6 +497,8 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBCCSWorkaroundOffsets", _bringup.ccsWa.offset, 4 * _bringup.ccsWa.count);
     setProperty("LBCCSWorkaroundReadback", _bringup.ccsWa.readback, 4 * _bringup.ccsWa.count);
     setProperty("LBCCSWorkaroundsVerified", st == LBBringupDone && _bringup.ccsWa.step == 4);
+    setProperty("LBRCSState", &_bringup.rcsState, sizeof(_bringup.rcsState));
+    setProperty("LBCCSState", &_bringup.ccsState, sizeof(_bringup.ccsState));
     setProperty("LBFuse4", _bringup.lrcWa.fuse4, 32);
     setProperty("LBLrcWaStep", _bringup.lrcWa.step, 32);
     setProperty("LBLrcWaStatus", _bringup.lrcWa.status, 32);

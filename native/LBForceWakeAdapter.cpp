@@ -65,12 +65,16 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
     const bool pat = mocs || eu || (_patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset)));
     const bool topo = (_topoWindow && lb_gt_topology_register_allowed(offset)) ||
                       (_engineWindow && offset == _engineBase + LB_RING_MI_MODE_REG);
+    bool snapshot = false;
+    for (uint32_t i = 0; _snapshotBase && i < LB_ENGINE_SNAPSHOT_REGS; ++i)
+        snapshot |= offset == _snapshotBase + LB_ENGINE_SNAPSHOT_OFFSETS[i];
+    snapshot |= _snapshotBase && offset == LB_GUC_STATUS;
     const bool guc = _gucWindow &&
         (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
          offset == LB_GGTT_VF_CAP_REG || offset == LB_GT_GDRST ||
          offset == LB_GUC_DIST_DBS_POPULATED || offset == LB_XEHP_FUSE4);
     if (!value || (offset != 0xd8c && offset != 0x380d8c &&
-                   offset != LB_FW_CONTROL && offset != LB_FW_ACK && !pat && !guc && !topo) ||
+                   offset != LB_FW_CONTROL && offset != LB_FW_ACK && !pat && !guc && !topo && !snapshot) ||
         !guard(offset) || !guard(LB_LNL_READ_FLUSH) ||
         _info.flushWrites > UINT32_MAX - 4) return false;
     // WA15015404425: four root-tile dummy writes BEFORE EVERY MMIO read.
@@ -544,8 +548,11 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             if (out->status == LBGucMmioOK && out->reloadHwconfigBytes != out->hwconfigBytes)
                 out->status = LBGucMmioUnexpectedData;
         }
-        if (out->stage == LBBringupReloadRoundtrip && out->status == LBGucMmioOK)
+        if (out->stage == LBBringupReloadRoundtrip && out->status == LBGucMmioOK) {
             submitFirst(buffer, r, binding->plan.ggttGPUAddress, out);
+            snapshotEngine(LB_RENDER_RING_BASE, &out->rcsState);
+            if (out->ccsInstance < 4) snapshotEngine(LB_COMPUTE_RING_BASE[out->ccsInstance], &out->ccsState);
+        }
         _gucWindow = false;
     }
     const bool reached = out->stage == LBBringupComplete && out->status == LBGucMmioOK;
@@ -1040,6 +1047,21 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
     }
 }
 
+// Read-only engine state while the wake is held: what a hang report needs to
+// tell a stuck ring (HEAD != TAIL, ACTHD, BBADDR) from a faulted one (EIR,
+// ESR, IPEHR) and whether the context ran (EXECLIST status, timestamp).
+void LBForceWakeAdapter::snapshotEngine(uint32_t base, LBEngineSnapshot *out) {
+    *out = {};
+    out->base = base;
+    if (!_wake.owned) return;
+    _snapshotBase = base;
+    uint32_t n = 0;
+    while (n < LB_ENGINE_SNAPSHOT_REGS && read32(base + LB_ENGINE_SNAPSHOT_OFFSETS[n], &out->value[n])) ++n;
+    out->count = n;
+    if (!read32(LB_GUC_STATUS, &out->gucStatus)) out->gucStatus = 0xffffffffu;
+    _snapshotBase = 0;
+}
+
 // One scheduler transition of a recovery: encode, post (awaiting `event` if
 // set), commit, and for awaited events parse the reply into `phase`.
 static uint32_t lb_recovery_step(const LBForceWakeState *wake, const LBRegisterIO *io, uint8_t *ct,
@@ -1243,7 +1265,10 @@ void LBForceWakeAdapter::submitUser(IOPCIDevice *pci, IOService *owner, uint32_t
     // A job posted but not seen complete: stop its context before the pages
     // go, as the Linux TDR disables scheduling before it signals anything.
     bool stopped = false;
-    if (out->step == 2 || (out->step == 1 && !q.ready)) stopped = stopQueue(buffer, r, queue, &out->recovery);
+    if (out->step == 2 || (out->step == 1 && !q.ready)) {
+        snapshotEngine(q.mmioBase, &out->hang);
+        stopped = stopQueue(buffer, r, queue, &out->recovery);
+    }
     // Unbind whatever was bound; a stale translation would let the GPU reach
     // pages the client may free, so a failed invalidation pins them.
     if (out->step >= 1) {

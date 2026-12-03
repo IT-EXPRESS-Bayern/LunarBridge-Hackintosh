@@ -356,6 +356,146 @@
             146
           ],
           "role": "context control bits"
+        },
+        {
+          "pattern": "^#define RING_HEAD\\(base\\)",
+          "lines": [
+            53
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_TAIL\\(base\\)",
+          "lines": [
+            50
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_START\\(base\\)",
+          "lines": [
+            56
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_CTL\\(base\\)",
+          "lines": [
+            58
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_ACTHD\\(base\\)",
+          "lines": [
+            75
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_ACTHD_UDW\\(base\\)",
+          "lines": [
+            71
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_BBADDR\\(base\\)",
+          "lines": [
+            123
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_BBADDR_UDW\\(base\\)",
+          "lines": [
+            124
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_DMA_FADD\\(base\\)",
+          "lines": [
+            76
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_IPEHR\\(base\\)",
+          "lines": [
+            73
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_INSTDONE\\(base\\)",
+          "lines": [
+            74
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_EIR\\(base\\)",
+          "lines": [
+            91
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_EMR\\(base\\)",
+          "lines": [
+            92
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_ESR\\(base\\)",
+          "lines": [
+            93
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_EXECLIST_STATUS_LO\\(base\\)",
+          "lines": [
+            134
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_EXECLIST_STATUS_HI\\(base\\)",
+          "lines": [
+            135
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_MODE\\(base\\)",
+          "lines": [
+            149
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_HWS_PGA\\(base\\)",
+          "lines": [
+            77
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_MI_MODE\\(base\\)",
+          "lines": [
+            79
+          ],
+          "role": "engine hang snapshot register"
+        },
+        {
+          "pattern": "^#define RING_CTX_TIMESTAMP\\(base\\)",
+          "lines": [
+            160
+          ],
+          "role": "engine hang snapshot register"
         }
       ]
     },

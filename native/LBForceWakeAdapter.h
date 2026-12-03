@@ -101,6 +101,19 @@ constexpr uint32_t LB_QUEUE_RENDER = 0, LB_QUEUE_COMPUTE = 1, LB_QUEUE_COUNT = 2
 // enable, workaround job. Each rebuilt context starts a fresh ledger.
 constexpr uint32_t LB_RECOVERY_FENCE = 0x8200;
 constexpr uint32_t LB_USER_FENCE_BASE = 0x8100, LB_USER_SUBMIT_TIMEOUT_US = 2000000;
+// Engine state for a hang report: the ring and error registers of
+// regs/xe_engine_regs.h relative to the engine's MMIO base, in this order.
+constexpr uint32_t LB_ENGINE_SNAPSHOT_REGS = 20;
+constexpr uint32_t LB_ENGINE_SNAPSHOT_OFFSETS[LB_ENGINE_SNAPSHOT_REGS] = {
+    0x34, 0x30, 0x38, 0x3c,      // RING_HEAD, RING_TAIL, RING_START, RING_CTL
+    0x74, 0x5c, 0x140, 0x168,    // RING_ACTHD, RING_ACTHD_UDW, RING_BBADDR, RING_BBADDR_UDW
+    0x78, 0x68, 0x6c, 0xb0,      // RING_DMA_FADD, RING_IPEHR, RING_INSTDONE, RING_EIR
+    0xb4, 0xb8, 0x234, 0x238,    // RING_EMR, RING_ESR, RING_EXECLIST_STATUS_LO/HI
+    0x29c, 0x80, 0x9c, 0x3a8};   // RING_MODE, RING_HWS_PGA, RING_MI_MODE, RING_CTX_TIMESTAMP
+struct LBEngineSnapshot {
+    uint32_t base, count, gucStatus, reserved;
+    uint32_t value[LB_ENGINE_SNAPSHOT_REGS];
+};
 // Context workaround job (emit_wa_job): step, status, XEHP_FUSE4, batch
 // dwords, entries, scheduler status, read-back values, planned offsets, CT.
 struct LBLrcWaRun {
@@ -126,6 +139,7 @@ struct LBUserSubmit {
     uint32_t elapsedUs, tlbSeqno, pinned, releaseStatus;
     LBGucCtExchange submit, tlb;
     LBQueueRecovery recovery;
+    LBEngineSnapshot hang;  // the queue's engine when the job timed out
 };
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
@@ -177,6 +191,8 @@ struct LBGucBringup {
     // The same job on the CCS context (xe_gt_record_default_lrcs() primes
     // every engine class), after its first store.
     LBLrcWaRun ccsWa;
+    // Both engines after the bring-up's jobs, whatever their outcome.
+    LBEngineSnapshot rcsState, ccsState;
 };
 
 class LBForceWakeAdapter {
@@ -191,6 +207,8 @@ class LBForceWakeAdapter {
     bool _opened = false;
     bool _patWindow = false, _gucWindow = false, _topoWindow = false;
     bool _engineWindow = false, _mocsWindow = false, _euWaWindow = false;
+    uint32_t _snapshotBase = 0;  // nonzero while snapshotEngine() reads
+    void snapshotEngine(uint32_t base, LBEngineSnapshot *out);
     LBEngineWrite _engineWrites[LB_ENGINE_ENABLE_WRITES]{};
     LBPpgttTree _ppgtt{};
     // The render and compute queues after a completed bring-up: scheduler
