@@ -85,9 +85,9 @@ class KernelBuildContractTests(unittest.TestCase):
                     module.main()
         kernels = [command for command in commands if '-c' in command]
         # Thirteen original kernel sources plus lb_arc_interface.cpp,
-        # lb_xe2_pat.cpp, lb_lrc.cpp, lb_guc_load.cpp, lb_guc_ads.cpp, lb_guc_mmio.cpp
-        # and lb_gt_topology.cpp.
-        self.assertEqual(len(kernels), 20)
+        # lb_xe2_pat.cpp, lb_lrc.cpp, lb_ppgtt.cpp, lb_guc_load.cpp, lb_guc_ads.cpp,
+        # lb_guc_mmio.cpp and lb_gt_topology.cpp.
+        self.assertEqual(len(kernels), 21)
         for command in kernels:
             self.assertEqual(command.count('-fno-stack-check'), 1)
             self.assertIn('-mkernel', command)
