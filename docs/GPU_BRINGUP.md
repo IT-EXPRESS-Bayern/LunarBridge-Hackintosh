@@ -139,8 +139,14 @@ bekommt `REGISTER_CONTEXT` (Kontext-ID 1, Klasse Render, Maske 1),
 `SCHED_CONTEXT` als Fast Requests. Die CPU fragt die Zielseite bis 100 ms ab.
 10 heißt nun: der Wert `0x4c420001` steht im Speicher (`LBGPUCommandExecuted`).
 Das ist der erste Nachweis ausgeführter GPU-Arbeit, sobald es auf dem Ziel
-erscheint. Globale MOCS-Tabelle, GT-Workarounds und Default-LRC-Aufzeichnung
-fehlen noch; sie können diesen Schritt auf echter Hardware verhindern.
+erscheint. GT-Workarounds und Default-LRC-Aufzeichnung fehlen noch; sie können
+diesen Schritt auf echter Hardware verhindern.
+
+Vor der GGTT-Bindung und dem ersten GuC-Ladevorgang wird wie in `xe_mocs_init()`
+die globale MOCS-Tabelle geschrieben (Stufe 25): 16 Register ab `0x4000` per
+Multicast unter demselben Steering-Semaphor wie PAT, Werte aus `xe2_mocs_table`
+(0 `0x00c`, 1 `0x10c`, 2 `0x130`, 3 `0x13c`, 4 und alle übrigen `0x100`), danach
+gesteuert zurückgelesen und verglichen (`LBMOCSProgrammedAndVerified`).
 
 Die Wartefunktion des Kext akzeptierte bisher nur 1-ms-Schlafschritte, die
 GuC-MMIO- und CT-Abfragen warten aber in 10-µs-Schritten: jeder solche Poll wäre
@@ -154,14 +160,15 @@ Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
 12 hwconfig, 13 CT-Roundtrip, 14 GuC-Reset, 15 volle ADS, 16 Neuladen,
 17 CT-Registrierung nach dem Neuladen, 18 zweiter CT-Roundtrip, 19 RCS0
 vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
-22 Scheduling einschalten, 23 Einreichen, 24 Ergebnis abfragen), `LBGuCBringupStatus`, `LBGuCLoaded`,
+22 Scheduling einschalten, 23 Einreichen, 24 Ergebnis abfragen, 25 MOCS
+(zwischen 5 und 6)), `LBGuCBringupStatus`, `LBGuCLoaded`,
 `LBGuCState`, `LBGuCBootrom`, `LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
 `LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`, `LBGuCADSAddress`,
 `LBGuCDoorbellsPopulated`, `LBGuCLogAddress`, `LBGuCLogState`,
 `LBGuCResetGDRST`, `LBGuCResetStatus`, `LBGuCCCSMask`, `LBGuCFullADS`,
 `LBGuCReloadState`, `LBGuCReloadFailedStep`, `LBGuCReloadCTStep`,
 `LBGuCReloadCTReply`, `LBGuCReloadExchange`, `LBGuCReloaded`,
-`LBEngineMIMode`, `LBFirstContextDescriptor`, `LBFirstSchedulerStatus`,
+`LBMOCSStatus`, `LBMOCSProgrammedAndVerified`, `LBEngineMIMode`, `LBFirstContextDescriptor`, `LBFirstSchedulerStatus`,
 `LBFirstRegisterExchange`, `LBFirstEnableExchange`, `LBFirstEnableEvent`,
 `LBFirstSubmitExchange`, `LBFirstTargetValue`, `LBFirstSubmitElapsedUs`,
 `LBGPUCommandExecuted`,

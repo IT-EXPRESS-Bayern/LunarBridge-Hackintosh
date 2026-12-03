@@ -121,7 +121,18 @@ struct LBPatRun {
 };
 static_assert(sizeof(LBPatRun) == 32 + LB_PAT_MAX_WRITES * 4, "PAT run ABI");
 
+// Global MOCS (xe_mocs.c, xe2_mocs_table): XE2_NUM_MOCS_ENTRIES registers at
+// XEHP_GLOBAL_MOCS(i) = 0x4000 + 4 i, MCR on graphics 12.50+, in the Xe2 LPG
+// INSTANCE0 steering range. Entries 0-4 come from the table (IG_PAT bit 8,
+// L3 policy bits 5:4, L4 policy bits 3:2); the rest repeat entry 4.
+constexpr uint32_t LB_MOCS_ENTRIES = 16, LB_MOCS_GLOBAL0 = 0x4000;
+
 extern "C" {
+LNL_API uint32_t lb_xe2_mocs_value(uint32_t index, uint32_t *out);
+// __init_mocs_table() as multicast writes under a held wake, then a steered
+// readback of every entry; run->readback holds the 16 values.
+LNL_API uint32_t lb_xe2_mocs_execute(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                    LBPatRun *run, uint32_t runBytes);
 // Encoded Xe2 table value of one index; reserved indices encode as zero.
 LNL_API uint32_t lb_xe2_pat_entry_value(uint32_t index, uint32_t *out);
 // MMIO offset of one index register, as _PAT_INDEX() computes it.

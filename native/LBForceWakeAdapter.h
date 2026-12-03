@@ -32,7 +32,7 @@ enum LBBringupStage : uint32_t {
     LBBringupFullAds = 15, LBBringupReload = 16, LBBringupReloadCt = 17,
     LBBringupReloadRoundtrip = 18, LBBringupEngine = 19, LBBringupContext = 20,
     LBBringupRegister = 21, LBBringupEnable = 22, LBBringupSubmit = 23,
-    LBBringupComplete = 24
+    LBBringupComplete = 24, LBBringupMocs = 25
 };
 // Page-aligned regions of the one bring-up buffer behind the firmware image.
 // lrc: one render LRC (ring, PPHWSP, image, WA page); hwsp: the RCS0 engine
@@ -58,6 +58,7 @@ struct LBGucBringup {
     LBGucCtExchange reloadExchange;
     // First submission: RCS0 enable, one LRC, register, enable, schedule and
     // a polled MI_STORE_DATA_IMM result.
+    LBPatRun mocs;
     uint32_t engineMiMode, lrcGgtt, targetGgtt, targetValue;
     uint32_t schedulerStatus, submitElapsedUs, skeletonDwords, ringTail;
     uint64_t descriptor;
@@ -79,7 +80,7 @@ class LBForceWakeAdapter {
     LBForceWakeInfo _info{};
     bool _opened = false;
     bool _patWindow = false, _gucWindow = false, _topoWindow = false;
-    bool _engineWindow = false;
+    bool _engineWindow = false, _mocsWindow = false;
     LBEngineWrite _engineWrites[LB_ENGINE_ENABLE_WRITES]{};
     void submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase, LBGucBringup *out);
     LBGtTopology _topology{};

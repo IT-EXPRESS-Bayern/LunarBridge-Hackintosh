@@ -119,7 +119,7 @@ def filtered_registry(nodes):
                    'LBGTComputeEngines', 'LBGTL3Banks', 'LBGuCResetGDRST', 'LBGuCResetStatus',
                    'LBGuCCCSMask', 'LBGuCFullADS', 'LBGuCReloadState', 'LBGuCReloadFailedStep',
                    'LBGuCReloadCTStep', 'LBGuCReloadCTReply', 'LBGuCReloadExchange', 'LBGuCReloaded',
-                   'LBEngineMIMode', 'LBFirstContextDescriptor', 'LBFirstSchedulerStatus',
+                   'LBMOCSStatus', 'LBMOCSProgrammedAndVerified', 'LBEngineMIMode', 'LBFirstContextDescriptor', 'LBFirstSchedulerStatus',
                    'LBFirstRegisterExchange', 'LBFirstEnableExchange', 'LBFirstEnableEvent',
                    'LBFirstSubmitExchange', 'LBFirstTargetValue', 'LBFirstSubmitElapsedUs',
                    'LBGPUCommandExecuted',

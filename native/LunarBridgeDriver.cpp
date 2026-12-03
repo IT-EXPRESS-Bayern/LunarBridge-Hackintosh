@@ -361,6 +361,8 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCReloadExchange", &_bringup.reloadExchange, sizeof(_bringup.reloadExchange));
     setProperty("LBGuCReloaded", reloaded);
     // First submission: one MI_STORE_DATA_IMM through a GuC-scheduled context.
+    setProperty("LBMOCSStatus", _bringup.mocs.result, 32);
+    setProperty("LBMOCSProgrammedAndVerified", _bringup.mocs.abi && _bringup.mocs.result == LBPatOK);
     setProperty("LBEngineMIMode", _bringup.engineMiMode, 32);
     setProperty("LBFirstContextDescriptor", _bringup.descriptor, 64);
     setProperty("LBFirstSchedulerStatus", _bringup.schedulerStatus, 32);

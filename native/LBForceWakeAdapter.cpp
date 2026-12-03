@@ -58,7 +58,10 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
     // No user-supplied offsets: exactly GMD main/media and FW CTL/ACK, plus
     // the PAT readback and steering semaphore while a PAT run holds the wake,
     // and the five topology fuses while readTopology() holds it.
-    const bool pat = _patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset));
+    const bool mocs = _mocsWindow && !(offset & 3) &&
+        (offset == LB_PAT_STEER_SEMAPHORE ||
+         (offset >= LB_MOCS_GLOBAL0 && offset < LB_MOCS_GLOBAL0 + 4 * LB_MOCS_ENTRIES));
+    const bool pat = mocs || (_patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset)));
     const bool topo = (_topoWindow && lb_gt_topology_register_allowed(offset)) ||
                       (_engineWindow && offset == LB_RENDER_RING_BASE + LB_RING_MI_MODE_REG);
     const bool guc = _gucWindow &&
@@ -86,6 +89,12 @@ bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
     const bool pat = _patWindow &&
         ((offset == LB_PAT_STEER_SEMAPHORE && value == 1) ||
          (offset == LB_PAT_MCR_SELECTOR && value == LB_PAT_MCR_MULTICAST) || LBPatOffset(offset));
+    uint32_t mocsValue = 0;
+    const bool mocs = _mocsWindow &&
+        ((offset == LB_PAT_STEER_SEMAPHORE && value == 1) ||
+         (offset == LB_PAT_MCR_SELECTOR && value == LB_PAT_MCR_MULTICAST) ||
+         (offset >= LB_MOCS_GLOBAL0 && offset < LB_MOCS_GLOBAL0 + 4 * LB_MOCS_ENTRIES && !(offset & 3) &&
+          lb_xe2_mocs_value((offset - LB_MOCS_GLOBAL0) / 4, &mocsValue) == LBPatOK && value == mocsValue));
     const bool guc = _gucWindow &&
         (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
          (offset == LB_GGTT_WA_GMD_ID && value == 0) ||
@@ -95,7 +104,7 @@ bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
     bool engine = false;
     for (const auto &w : _engineWrites)
         engine |= _engineWindow && w.offset == offset && w.value == value;
-    if ((!wake && !pat && !guc && !engine) || !guard(offset)) return false;
+    if ((!wake && !pat && !mocs && !guc && !engine) || !guard(offset)) return false;
     return LBAdapterWrite32(_base, offset, value);
 }
 
@@ -330,7 +339,14 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
         programPat();
         out->status = _patStatus;
     }
+    // xe_mocs_init(): before any GuC memory traffic.
     if (out->stage == LBBringupPat && out->status == LBPatOK) {
+        out->stage = LBBringupMocs;
+        _mocsWindow = true;
+        out->status = lb_xe2_mocs_execute(&_wake, &callbacks, &out->mocs, sizeof(out->mocs));
+        _mocsWindow = false;
+    }
+    if (out->stage == LBBringupMocs && out->status == LBPatOK) {
         out->stage = LBBringupGgtt;
         LBGsmIO gsm{this, read64Thunk, write64Thunk};
         _gucWindow = true;
