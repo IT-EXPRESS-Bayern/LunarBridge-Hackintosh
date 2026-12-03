@@ -58,6 +58,8 @@ jobs:
           python-version: '3.12'
       - name: Fetch the hash-pinned upstream interface sources
         run: python3 -B tools/fetch_references.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Build the actual interface module
         run: |
           mkdir -p build/interface
