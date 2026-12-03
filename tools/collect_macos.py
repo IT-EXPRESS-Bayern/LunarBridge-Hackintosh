@@ -24,6 +24,23 @@ CT_EXCHANGE_FIELDS = ('abi', 'structBytes', 'result', 'fence', 'h2gHead', 'h2gTa
                       'g2hTail', 'descStatus', 'messages', 'replyHeader', 'ctResult')
 
 
+LOG_STATE_FIELDS = ('marker0', 'marker1', 'readPtr', 'writePtr', 'size', 'sampledWritePtr',
+                    'wrapOffset', 'flags', 'version')
+
+
+def decode_log_state(data):
+    """Three packed guc_log_buffer_state records; flags bit 0 flush, bits 4:1 full count."""
+    result = {}
+    for index, name in enumerate(('crash', 'debug', 'capture')):
+        chunk = data[36 * index:36 * index + 36]
+        if len(chunk) < 36: break
+        record = {field: int.from_bytes(chunk[4 * i:4 * i + 4], 'little') for i, field in enumerate(LOG_STATE_FIELDS)}
+        record['flushToFile'] = record['flags'] & 1
+        record['bufferFullCount'] = (record['flags'] >> 1) & 0xf
+        result[name] = record
+    return result
+
+
 TOPOLOGY_FIELDS = ('fuse4', 'mirrorFuse3', 'euEnable', 'geometryDssRaw', 'computeDssRaw',
                    'geometryDss', 'computeDss', 'euPerDss', 'ccsMask', 'l3NodeMask',
                    'l3BankPattern', 'l3Banks', 'totalEus')
@@ -50,6 +67,8 @@ def decode_properties(properties):
     if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
         properties['LBGuCCTExchangeDecoded'] = {
             name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    raw = properties.get('LBGuCLogState')
+    if isinstance(raw, bytes): properties['LBGuCLogStateDecoded'] = decode_log_state(raw)
     raw = properties.get('LBGTTopology')
     if isinstance(raw, bytes) and len(raw) == 4 * len(TOPOLOGY_FIELDS):
         properties['LBGTTopologyDecoded'] = {

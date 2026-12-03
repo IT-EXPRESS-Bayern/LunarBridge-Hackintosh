@@ -61,8 +61,11 @@ constexpr uint32_t LB_GUC_LOG_DEBUG_BYTES = 64 * 1024;
 constexpr uint32_t LB_GUC_LOG_CAPTURE_BYTES = 4 * 1024;
 constexpr uint32_t LB_GUC_LOG_BYTES = LB_GUC_LOG_HEADER_BYTES + LB_GUC_LOG_CRASH_BYTES +
                                       LB_GUC_LOG_DEBUG_BYTES + LB_GUC_LOG_CAPTURE_BYTES;
-// Three 32-byte guc_log_buffer_state headers (crash, debug, capture).
-constexpr uint32_t LB_GUC_LOG_STATE_BYTES = 96;
+// Three packed guc_log_buffer_state records (abi/guc_log_abi.h: marker[2],
+// read_ptr, write_ptr, size, sampled_write_ptr, wrap_offset, flags, version)
+// for crash, debug and capture at the start of the header page.
+constexpr uint32_t LB_GUC_LOG_STATE_RECORD = 36;
+constexpr uint32_t LB_GUC_LOG_STATE_BYTES = 3 * LB_GUC_LOG_STATE_RECORD;
 constexpr uint32_t LB_GUC_LOG_VALID = 1u << 0, LB_GUC_LOG_NOTIFY_ON_HALF_FULL = 1u << 1;
 constexpr uint32_t LB_GUC_LOG_CRASH_SHIFT = 4, LB_GUC_LOG_DEBUG_SHIFT = 6;
 constexpr uint32_t LB_GUC_LOG_CAPTURE_SHIFT = 10, LB_GUC_LOG_BUF_ADDR_SHIFT = 12;

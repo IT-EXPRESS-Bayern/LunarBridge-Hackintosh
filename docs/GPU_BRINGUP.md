@@ -55,8 +55,9 @@ folgt seitenweise ausgerichtet hinter der ADS (`lb_guc_log_param`): eine Seite
 Zustandsköpfe, Crash 8 KiB und Debug 64 KiB wie im Nicht-Debug-Linux, Capture
 abweichend 4 KiB statt 1 MiB (die minimale ADS meldet keine Capture-Listen, und
 der gesamte Bring-up-Puffer ist auf 1 MiB begrenzt), also `LOG_PARAMS =
-logGgtt | 0x3d3`. Nach dem Lauf stehen die drei 32-Byte-Zustandsköpfe (Crash,
-Debug, Capture) als `LBGuCLogState` im Bericht, solange der Puffer in
+logGgtt | 0x3d3`. Nach dem Lauf stehen die drei gepackten 36-Byte-Zustände
+`guc_log_buffer_state` (Crash, Debug, Capture; Lese-/Schreibzeiger, Größe,
+Flush- und Überlaufzähler) als `LBGuCLogState` im Bericht, solange der Puffer in
 Quarantäne gehalten wird.
 
 Mit dem PAT-Opt-in liest der Kext im selben Wake vor der PAT-Programmierung

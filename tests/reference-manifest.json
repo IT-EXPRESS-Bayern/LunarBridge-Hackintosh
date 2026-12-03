@@ -379,6 +379,11 @@
       "path": "linux-v6.17/drivers/gpu/drm/xe/xe_gt_topology.c",
       "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/xe_gt_topology.c",
       "sha256": "a74204e9324b459290abd12ca12b879a2348771a560e28b81f4454da483326e7"
+    },
+    {
+      "path": "linux-v6.17/drivers/gpu/drm/xe/abi/guc_log_abi.h",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/e5f0a698b34ed76002dc5cff3804a61c80233a7a/drivers/gpu/drm/xe/abi/guc_log_abi.h",
+      "sha256": "14a1276ccf636a7fca161d8bc74477437d48e4c1cab61b24b09ca7deb01da138"
     }
   ]
 }
