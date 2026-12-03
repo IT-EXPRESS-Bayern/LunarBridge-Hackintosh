@@ -20,6 +20,23 @@ on:
       - 'tools/lb_wire.py'
       - 'tools/analyze_trace.py'
       - '.github/workflows/native-build.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'gpu-prototype/**'
+      - 'gpu-toolchain/**'
+      - 'tests/test_forcewake*.py'
+      - 'tests/test_kernel_build_contract.py'
+      - 'tests/test_arc_interface.py'
+      - 'tests/test_arc_port.py'
+      - 'tests/forcewake_adapter_fake.*'
+      - 'installer/**'
+      - 'tools/build_native.py'
+      - 'tools/macho.py'
+      - 'tools/collect_macos.py'
+      - 'tools/lb_wire.py'
+      - 'tools/analyze_trace.py'
+      - '.github/workflows/native-build.yml'
 
 permissions:
   contents: read
