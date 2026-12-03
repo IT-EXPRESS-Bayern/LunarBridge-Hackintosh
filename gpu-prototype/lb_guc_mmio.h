@@ -6,6 +6,7 @@
 // abi/guc_{messages,actions,klvs,communication_ctb}_abi.h (Intel).
 #pragma once
 #include "lb_forcewake.h"
+#include "lb_guc_transport.h"
 
 constexpr uint32_t LB_GUC_MMIO_ABI = 1;
 // Graphics GT request/reply scratch and doorbell (VF_SW_FLAG, GUC_HOST_INTERRUPT).
@@ -34,7 +35,8 @@ constexpr uint32_t LB_CT_BYTES = 2 * LB_CT_DESC_BYTES + LB_CT_H2G_BYTES + LB_CT_
 enum LBGucMmioResult : uint32_t {
     LBGucMmioOK = 0, LBGucMmioBadInput = 1, LBGucMmioNotAwake = 2, LBGucMmioIO = 3,
     LBGucMmioTimeout = 4, LBGucMmioFailure = 5, LBGucMmioProtocol = 6, LBGucMmioRetries = 7,
-    LBGucMmioUnexpectedData = 8, LBGucMmioTooLarge = 9
+    LBGucMmioUnexpectedData = 8, LBGucMmioTooLarge = 9, LBGucMmioDescriptor = 10,
+    LBGucMmioTransport = 11
 };
 
 // CT: steps 1-3 H2G descriptor, buffer, size; 4-6 the same for G2H; 7 CTB
@@ -45,6 +47,16 @@ struct LBGucMmioRun {
     uint32_t retries, lost, scratch15, reserved;
 };
 static_assert(sizeof(LBGucMmioRun) == 48, "CT run ABI");
+
+// One polled CT request/response (h2g_write, g2h_read, parse_g2h_response
+// without IRQ): result, H2G/G2H descriptor snapshots, messages seen.
+struct LBGucCtExchange {
+    uint32_t abi, structBytes, result, fence;
+    uint32_t h2gHead, h2gTail, g2hHead, g2hTail;
+    uint32_t descStatus, messages, replyHeader, ctResult;
+};
+static_assert(sizeof(LBGucCtExchange) == 48, "CT exchange ABI");
+constexpr uint32_t LB_GUC_CT_REPLY_US = 1000000;
 
 extern "C" {
 LNL_API int lb_guc_mmio_register_allowed(uint32_t offset);
@@ -59,6 +71,14 @@ LNL_API uint32_t lb_guc_mmio_send(const LBForceWakeState *wake, const LBRegister
 LNL_API uint32_t lb_guc_hwconfig_query(const LBForceWakeState *wake, const LBRegisterIO *io,
                                        uint32_t bufferGgtt, uint32_t capacity,
                                        LBGucMmioRun *run, uint32_t runBytes, uint32_t *bytes);
+// Sends request[0..dwords) (request[0] = HXG REQUEST header) through the
+// enabled CT buffer `ct` (CPU view of the LB_CT_BYTES region) and polls G2H
+// for the response with `fence`; *data0 receives a success DATA0. G2H events
+// before the response are consumed and counted.
+LNL_API uint32_t lb_guc_ct_request(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                   uint8_t *ct, uint32_t ctBytes, const uint32_t *request,
+                                   uint32_t dwords, uint32_t fence, LBGucCtExchange *run,
+                                   uint32_t runBytes, uint32_t *data0);
 LNL_API uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegisterIO *io,
                                   uint32_t ctGgtt, LBGucMmioRun *run, uint32_t runBytes);
 }

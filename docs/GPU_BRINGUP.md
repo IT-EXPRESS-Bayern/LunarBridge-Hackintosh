@@ -75,8 +75,19 @@ Wiederholversuch bei verlorener Antwort, BUSY bis 1 s, RETRY abweichend von
 Linux auf 16 Versuche begrenzt. Jeder SELF_CFG muss genau einen KLV bestätigen,
 CONTROL_CTB null. Danach wird `SOFT_SCRATCH(15)` (Exception, Crash-Dump)
 gelesen und gelöscht. Interrupts werden nicht eingeschaltet; G2H bleibt
-gepollt. Stufe 11 (`LBBringupCt`) steht für diesen Schritt, 10 heißt jetzt
-GuC geladen und CT aktiv. Die ADS liegt im selben
+gepollt. Stufe 11 (`LBBringupCt`) steht für diesen Schritt.
+
+Als erster CT-Verkehr (Stufe 13, `lb_guc_ct_request`) geht dieselbe
+hwconfig-Größenabfrage noch einmal als H2G-Nachricht (Fence 1) durch den
+Ring: CTB-Kopf und HXG-Request wie `h2g_write()`, Ring vor Deskriptor-Tail vor
+Doorbell (volle Barrieren), dann bis zu 1 s Polling des G2H-Deskriptors wie
+`g2h_read()` (Status außer `DISABLED` ist fatal, Head wird nach jeder Nachricht
+zurückgeschrieben) bis zur Antwort mit passendem Fence. Die Antwort muss die
+per MMIO gemeldete Größe bestätigen. Eine Nachricht, die über das Ringende
+liefe, wird verweigert statt wie in Linux mit NOPs aufgefüllt (nur eine
+Anfrage pro Lauf). 10 heißt jetzt: GuC geladen, CT aktiv und Roundtrip
+bestätigt (`LBGuCCTRoundtrip`); `LBGuCCTExchange` enthält Ergebnis, Fence,
+H2G/G2H-Head/Tail, Deskriptorstatus, Nachrichtenzahl und Antwortkopf. Die ADS liegt im selben
 DMA-Puffer direkt hinter dem Image (nächste Seite) und wird wie
 `xe_guc_ads_populate_minimal()` gefüllt (`lb_guc_ads.*`): Scheduler-Policies
 (`dpc_promote_time` 500000 µs, 15 Work-Items, gültig), Mapping-Tabelle komplett
@@ -92,15 +103,15 @@ Bindung nie mehr freigegeben (`LBGuCResourcesQuarantined`).
 
 Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
 3 Identität, 4 Wake, 5 PAT, 6 GGTT, 7 Ladeplan, 8 Laden, 9 Freigabe,
-10 fertig mit CT, 11 CT-Registrierung,
-12 hwconfig), `LBGuCBringupStatus`, `LBGuCLoaded`,
+10 fertig mit CT-Roundtrip, 11 CT-Registrierung,
+12 hwconfig, 13 CT-Roundtrip), `LBGuCBringupStatus`, `LBGuCLoaded`,
 `LBGuCState`, `LBGuCBootrom`, `LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
 `LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`, `LBGuCADSAddress`,
 `LBGuCDoorbellsPopulated`, `LBGuCLogAddress`, `LBGuCLogState`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`
-(1 Größe, 2 Kopie), `LBGuCHwconfigReply`.
+(1 Größe, 2 Kopie), `LBGuCHwconfigReply`, `LBGuCCTRoundtrip`, `LBGuCCTExchange`.
 
 Die tatsächlichen GMD-Werte müssen Grafik-IP `2004` und Media-IP `2000` ergeben. Ein **tatsächlich gelesener** Media-GMD-Wert null gilt als fused-off. Ein ausgefallener Media-Read wird niemals als null ausgegeben. Unerwartete IPs und All-ones-MMIO werden abgewiesen.
 

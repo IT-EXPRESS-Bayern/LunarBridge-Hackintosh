@@ -130,8 +130,8 @@ PORT_COVERAGE = {
              'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp',
              'gpu-prototype/lb_guc_ads.cpp', 'gpu-prototype/lb_guc_mmio.cpp'),
             'the opt-in kext bring-up binds image, minimal ADS, log and CT buffers, runs the '
-            'load executor, queries hwconfig and registers CT over MMIO; no target run has '
-            'reported it'),
+            'load executor, queries hwconfig, registers CT and polls one H2G/G2H round trip; '
+            'no target run has reported it'),
     'userclient': (('native/LunarBridgeDriver.cpp', 'gpu-prototype/lb_arc_interface.cpp',
                     'tools/abi_dispatch.py', 'tools/abi_callsite.py'),
                    'our own selector table satisfies the published validation contract; the '
@@ -748,8 +748,8 @@ def findings(record: dict) -> list[dict]:
              'guc_firmware_version': (extract['facts'].get('guc', {})
                                       .get('lunarlake_guc_version', {}).get('value'))},
             'order: a target run with --guc-load for the first PAT, GGTT, GuC status, hwconfig, '
-            'CT and log-state readback, then the full ADS from hwconfig and a polled H2G/G2H '
-            'round trip')
+            'CT round-trip and log-state readback, then the full ADS from hwconfig, context '
+            'registration and a first submission')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):

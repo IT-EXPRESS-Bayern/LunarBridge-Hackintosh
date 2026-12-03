@@ -281,7 +281,7 @@ IOReturn LunarBridgePCI::loadGucFirmware(const void *image, uint64_t bytes) {
 void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCBringupStage", _bringup.stage, 32);
     setProperty("LBGuCBringupStatus", _bringup.status, 32);
-    setProperty("LBGuCLoaded", _bringup.stage == LBBringupCt || _bringup.stage == LBBringupDone);
+    setProperty("LBGuCLoaded", _bringup.stage == LBBringupDone || _bringup.stage >= LBBringupCt);
     setProperty("LBGuCState", _bringup.load.status.state, 32);
     setProperty("LBGuCBootrom", _bringup.load.status.bootrom, 32);
     setProperty("LBGuCUkernel", _bringup.load.status.ukernel, 32);
@@ -295,7 +295,7 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCResourcesQuarantined", _gucQuarantined);
     setProperty("LBGuCLogAddress", _bringup.logGgtt, 32);
     setProperty("LBGuCCTAddress", _bringup.ctGgtt, 32);
-    setProperty("LBGuCCTEnabled", _bringup.stage == LBBringupDone);
+    setProperty("LBGuCCTEnabled", _bringup.stage == LBBringupDone || _bringup.stage == LBBringupCtRoundtrip);
     setProperty("LBGuCCTStep", _bringup.ct.step, 32);
     setProperty("LBGuCCTReply", _bringup.ct.replyHeader, 32);
     setProperty("LBGuCCTError", _bringup.ct.error, 32);
@@ -311,6 +311,8 @@ void LunarBridgePCI::publishBringup() {
             setProperty("LBGuCHwconfig", bytes + _gucRegions.hwconfig, _bringup.hwconfigBytes);
     }
     setProperty("LBGuCHwconfigBytes", _bringup.hwconfigBytes, 32);
+    setProperty("LBGuCCTRoundtrip", _bringup.exchange.result == LBGucMmioOK && _bringup.stage == LBBringupDone);
+    setProperty("LBGuCCTExchange", &_bringup.exchange, sizeof(_bringup.exchange));
     setProperty("LBGuCHwconfigStep", _bringup.hwconfig.step, 32);
     setProperty("LBGuCHwconfigReply", _bringup.hwconfig.replyHeader, 32);
 }

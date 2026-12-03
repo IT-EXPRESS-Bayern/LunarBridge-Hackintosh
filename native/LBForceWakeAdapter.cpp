@@ -349,14 +349,24 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             out->ctGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + r.ct);
             out->status = lb_guc_ct_enable(&_wake, &callbacks, out->ctGgtt, &out->ct, sizeof(out->ct));
         }
+        // First CT traffic: the hwconfig size query again, now as H2G with a
+        // polled G2H response; it must match the MMIO answer.
+        if (out->stage == LBBringupCt && out->status == LBGucMmioOK) {
+            out->stage = LBBringupCtRoundtrip;
+            const uint32_t query[4] = {LB_GUC_ACTION_GET_HWCONFIG, 0, 0, 0};
+            out->status = lb_guc_ct_request(&_wake, &callbacks, buffer + r.ct, LB_CT_BYTES, query, 4, 1,
+                                            &out->exchange, sizeof(out->exchange), &out->ctHwconfigBytes);
+            if (out->status == LBGucMmioOK && out->ctHwconfigBytes != out->hwconfigBytes)
+                out->status = LBGucMmioUnexpectedData;
+        }
         _gucWindow = false;
     }
-    const bool reached = out->stage == LBBringupCt && out->status == LBGucMmioOK;
+    const bool reached = out->stage == LBBringupCtRoundtrip && out->status == LBGucMmioOK;
     // Release is mandatory whenever a request may have been written.
     if (_wake.owned) {
         const uint32_t released = lb_forcewake_put(&_wake, &callbacks);
         if (released != LBWakeOK) { out->stage = LBBringupRelease; out->status = released; }
     }
-    if (reached && out->stage == LBBringupCt) out->stage = LBBringupDone;
+    if (reached && out->stage == LBBringupCtRoundtrip) out->stage = LBBringupDone;
     closeMapping(); update();
 }
