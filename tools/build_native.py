@@ -144,6 +144,10 @@ def main():
               'docs/ARC_INTERFACE_SOURCES.json', 'tools/compare_interfaces.py',
               'docs/ARC_PORT_FROM_LINUX.md', 'docs/ARC_PORT_SOURCES.json',
               'README.md', 'README.de.md',
+              'gpu-toolchain/xe2_dispatch.py', 'gpu-toolchain/XE2_DISPATCH.md',
+              'gpu-toolchain/own_kernel_payload.py', 'gpu-toolchain/inspect_own_zebin.py',
+              'gpu-toolchain/fixtures/own-xe2-program.bin', 'gpu-toolchain/KERNEL_PAYLOAD.md',
+              'gpu-toolchain/KERNEL_PAYLOAD_NOTICE.txt', 'gpu-toolchain/NOTICE',
               '.github/ISSUE_TEMPLATE/native-diagnostics.yml',
               'LICENSE', 'NOTICE', 'LICENSE-STATUS.txt', 'LICENSES/MIT-Intel.txt')]
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
