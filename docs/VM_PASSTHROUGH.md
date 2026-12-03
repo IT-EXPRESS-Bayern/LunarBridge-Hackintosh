@@ -124,6 +124,27 @@ Zurück an Linux:
 sudo tools/vm/lunarbridge-vm.sh unbind
 ```
 
+### Optional: Referenz von Linux xe
+
+Einmal ohne die Kernelparameter `vfio-pci.ids` und `modprobe.blacklist`
+booten, sodass xe die GPU übernimmt. Dann liest das Skript nur reine
+debugfs-Dumps (PAT, MOCS, Workarounds, Default-LRCs, GuC-Info), dmesg und
+lspci, und packt sie in ein Archiv:
+
+```bash
+sudo tools/linux/collect_xe_reference.sh
+```
+
+Der Vergleich prüft die PAT-Tabelle und die Registerreihenfolge der
+RCS/CCS-Kontextbilder gegen die Portierung und listet die Golden-Werte, die
+xe aus der Hardware gespeichert hat:
+
+```bash
+python3 tools/compare_xe_reference.py xe-reference-DATUM
+```
+
+Das Archiv bitte zusammen mit dem Testbericht aus dem Gast schicken.
+
 ## 2. macOS-Gast installieren
 
 ```bash
