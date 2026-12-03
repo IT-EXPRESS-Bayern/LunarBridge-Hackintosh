@@ -41,6 +41,7 @@ def main():
                root/'gpu-prototype/lb_guc_transport.cpp', root/'gpu-prototype/lb_guc_scheduler.cpp',
                root/'gpu-prototype/lb_guc_firmware.cpp', root/'gpu-prototype/lb_guc_load.cpp',
                root/'gpu-prototype/lb_guc_ads.cpp', root/'gpu-prototype/lb_guc_mmio.cpp',
+               root/'gpu-prototype/lb_gt_topology.cpp',
                root/'gpu-prototype/lb_xe2_pat.cpp', root/'gpu-prototype/lb_lrc.cpp',
                root/'gpu-prototype/lb_arc_interface.cpp',
                root/'gpu-prototype/lb_forcewake.cpp', root/'native/LBForceWakeAdapter.cpp',
@@ -113,6 +114,7 @@ def main():
                     'gpu-prototype/lb_guc_load.cpp', 'gpu-prototype/lb_guc_load.h',
                     'gpu-prototype/lb_guc_ads.cpp', 'gpu-prototype/lb_guc_ads.h',
                     'gpu-prototype/lb_guc_mmio.cpp', 'gpu-prototype/lb_guc_mmio.h',
+                    'gpu-prototype/lb_gt_topology.cpp', 'gpu-prototype/lb_gt_topology.h',
                     'tools/build_native.py')
     reference = {key: report[key] for key in ('source_commit', 'macos_version', 'compiler_version',
                  'entry_glue', 'binary_sha256', 'mmio_enabled', 'debug_logging', 'dma_preparation_enabled',

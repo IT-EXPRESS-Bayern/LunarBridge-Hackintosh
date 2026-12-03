@@ -24,6 +24,11 @@ CT_EXCHANGE_FIELDS = ('abi', 'structBytes', 'result', 'fence', 'h2gHead', 'h2gTa
                       'g2hTail', 'descStatus', 'messages', 'replyHeader', 'ctResult')
 
 
+TOPOLOGY_FIELDS = ('fuse4', 'mirrorFuse3', 'euEnable', 'geometryDssRaw', 'computeDssRaw',
+                   'geometryDss', 'computeDss', 'euPerDss', 'ccsMask', 'l3NodeMask',
+                   'l3BankPattern', 'l3Banks', 'totalEus')
+
+
 def decode_hwconfig(data):
     """KLV walk of xe_guc_hwconfig_dump(): key, length in dwords, values."""
     words = [int.from_bytes(data[i:i + 4], 'little') for i in range(0, len(data) - len(data) % 4, 4)]
@@ -45,6 +50,10 @@ def decode_properties(properties):
     if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
         properties['LBGuCCTExchangeDecoded'] = {
             name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    raw = properties.get('LBGTTopology')
+    if isinstance(raw, bytes) and len(raw) == 4 * len(TOPOLOGY_FIELDS):
+        properties['LBGTTopologyDecoded'] = {
+            name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(TOPOLOGY_FIELDS)}
     return properties
 
 
@@ -67,7 +76,8 @@ def filtered_registry(nodes):
                    'LBGuCLogAddress', 'LBGuCLogState', 'LBGuCCTAddress', 'LBGuCCTEnabled',
                    'LBGuCCTStep', 'LBGuCCTReply', 'LBGuCCTError', 'LBGuCCTHint', 'LBGuCScratch15',
                    'LBGuCHwconfig', 'LBGuCHwconfigBytes', 'LBGuCHwconfigStep', 'LBGuCHwconfigReply',
-                   'LBGuCCTRoundtrip', 'LBGuCCTExchange',
+                   'LBGuCCTRoundtrip', 'LBGuCCTExchange', 'LBGTTopology', 'LBGTEUCount',
+                   'LBGTComputeEngines', 'LBGTL3Banks',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and

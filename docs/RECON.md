@@ -27,7 +27,7 @@ Lauf grün.
 | Stufe | Was sie feststellt | Läuft |
 | --- | --- | --- |
 | `environment` | Toolchain, OS, SIP-Status, `boot-args` | überall; die macOS-Abfragen nur dort |
-| `repository` | Commit, Arbeitsbaum, SHA-256 aller 75 gepinnten Quellen, dazu beide Bibliotheken und 15 Testsuiten | überall |
+| `repository` | Commit, Arbeitsbaum, SHA-256 aller 76 gepinnten Quellen, dazu beide Bibliotheken und 15 Testsuiten | überall |
 | `interface` | Xe-uAPI gegen den macOS-Kontrakt, kompilierte Tabelle gegen die Quellen | überall |
 | `portplan` | was die portierten PAT- und LRC-Module programmieren **würden** | überall |
 | `extract` | die Hardwarefakten neu hergeleitet, jede mit Zeilenzitat | überall |

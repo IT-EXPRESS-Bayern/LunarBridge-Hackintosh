@@ -83,6 +83,13 @@ void LunarBridgePCI::publishSnapshot() {
     setProperty("LBLunarLakeReadFlushWrites", wake.flushWrites, 32);
     const auto &pat = _forcewake.patRun();
     setProperty("LBPATStatus", _forcewake.patStatus(), 32);
+    if (_forcewake.topologyStatus() == 0) {
+        LBGtTopology topology = _forcewake.topology();
+        setProperty("LBGTTopology", &topology, sizeof(topology));
+        setProperty("LBGTEUCount", topology.totalEus, 32);
+        setProperty("LBGTComputeEngines", topology.ccsMask, 32);
+        setProperty("LBGTL3Banks", topology.l3Banks, 32);
+    }
     setProperty("LBPATProgrammedAndVerified", _forcewake.patStatus() == LBPatOK);
     setProperty("LBPATSemaphoreAcquires", pat.semaphores, 32);
     setProperty("LBPATFirstMismatch", pat.firstMismatch, 32);

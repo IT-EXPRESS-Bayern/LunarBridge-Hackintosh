@@ -72,7 +72,7 @@ jobs:
       - name: Check forcewake production code using explicit host doubles
         run: |
           mkdir -p build/forcewake
-          xcrun clang++ -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -DLB_FORCEWAKE_HOST_TEST -dynamiclib gpu-prototype/lnl_platform.cpp gpu-prototype/lb_diagnostics.cpp gpu-prototype/lb_forcewake.cpp gpu-prototype/lb_xe2_pat.cpp gpu-prototype/lb_gpu_memory.cpp gpu-prototype/lb_ggtt_plan.cpp gpu-prototype/lb_guc_firmware.cpp gpu-prototype/lb_guc_load.cpp gpu-prototype/lb_guc_ads.cpp gpu-prototype/lb_guc_transport.cpp gpu-prototype/lb_guc_mmio.cpp native/LBForceWakeAdapter.cpp tests/forcewake_adapter_fake.cpp -o build/forcewake/libforcewake.dylib
+          xcrun clang++ -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -DLB_FORCEWAKE_HOST_TEST -dynamiclib gpu-prototype/lnl_platform.cpp gpu-prototype/lb_diagnostics.cpp gpu-prototype/lb_forcewake.cpp gpu-prototype/lb_xe2_pat.cpp gpu-prototype/lb_gpu_memory.cpp gpu-prototype/lb_ggtt_plan.cpp gpu-prototype/lb_guc_firmware.cpp gpu-prototype/lb_guc_load.cpp gpu-prototype/lb_guc_ads.cpp gpu-prototype/lb_guc_transport.cpp gpu-prototype/lb_guc_mmio.cpp gpu-prototype/lb_gt_topology.cpp native/LBForceWakeAdapter.cpp tests/forcewake_adapter_fake.cpp -o build/forcewake/libforcewake.dylib
           LB_FORCEWAKE_LIBRARY="$PWD/build/forcewake/libforcewake.dylib" python3 tests/test_forcewake.py -v
           python3 tests/test_forcewake_adapter.py --library build/forcewake/libforcewake.dylib
           python3 -m unittest discover -s gpu-toolchain/tests -p test_xe2_shader.py -v
@@ -80,7 +80,7 @@ jobs:
       - name: Check actual GGTT planner and GuC scheduler codec on the host
         run: |
           mkdir -p build/queue
-          xcrun clang++ -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -dynamiclib gpu-prototype/lb_gpu_memory.cpp gpu-prototype/lb_ggtt_plan.cpp gpu-prototype/lb_guc_transport.cpp gpu-prototype/lb_guc_scheduler.cpp gpu-prototype/lb_arc_interface.cpp gpu-prototype/lb_xe2_pat.cpp gpu-prototype/lb_lrc.cpp gpu-prototype/lb_ppgtt.cpp gpu-prototype/lb_guc_firmware.cpp gpu-prototype/lb_guc_load.cpp gpu-prototype/lb_forcewake.cpp gpu-prototype/lb_guc_ads.cpp gpu-prototype/lb_guc_mmio.cpp -o build/queue/libgpuqueue.dylib
+          xcrun clang++ -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -dynamiclib gpu-prototype/lb_gpu_memory.cpp gpu-prototype/lb_ggtt_plan.cpp gpu-prototype/lb_guc_transport.cpp gpu-prototype/lb_guc_scheduler.cpp gpu-prototype/lb_arc_interface.cpp gpu-prototype/lb_xe2_pat.cpp gpu-prototype/lb_lrc.cpp gpu-prototype/lb_ppgtt.cpp gpu-prototype/lb_guc_firmware.cpp gpu-prototype/lb_guc_load.cpp gpu-prototype/lb_forcewake.cpp gpu-prototype/lb_guc_ads.cpp gpu-prototype/lb_guc_mmio.cpp gpu-prototype/lb_gt_topology.cpp -o build/queue/libgpuqueue.dylib
           python3 tests/test_ggtt_plan.py --library build/queue/libgpuqueue.dylib --report tests/ggtt-plan-test-report.json
           python3 tests/test_guc_scheduler.py build/queue/libgpuqueue.dylib
           python3 tests/test_arc_interface.py build/queue/libgpuqueue.dylib --report build/queue/arc-interface-test-report.json

@@ -56,14 +56,16 @@ static bool LBPatOffset(uint32_t offset) {
 
 bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
     // No user-supplied offsets: exactly GMD main/media and FW CTL/ACK, plus
-    // the PAT readback and steering semaphore while a PAT run holds the wake.
+    // the PAT readback and steering semaphore while a PAT run holds the wake,
+    // and the five topology fuses while readTopology() holds it.
     const bool pat = _patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset));
+    const bool topo = _topoWindow && lb_gt_topology_register_allowed(offset);
     const bool guc = _gucWindow &&
         (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
          offset == LB_GGTT_VF_CAP_REG ||
          offset == LB_GUC_DIST_DBS_POPULATED);
     if (!value || (offset != 0xd8c && offset != 0x380d8c &&
-                   offset != LB_FW_CONTROL && offset != LB_FW_ACK && !pat && !guc) ||
+                   offset != LB_FW_CONTROL && offset != LB_FW_ACK && !pat && !guc && !topo) ||
         !guard(offset) || !guard(LB_LNL_READ_FLUSH) ||
         _info.flushWrites > UINT32_MAX - 4) return false;
     // WA15015404425: four root-tile dummy writes BEFORE EVERY MMIO read.
@@ -226,13 +228,27 @@ void LBForceWakeAdapter::sample(IOPCIDevice *pci, IOService *owner, bool forcewa
         } else {
             auto callbacks = io();
             _info.primaryStatus = lb_forcewake_get(&_wake, &callbacks);
-            if (patOptIn && _info.primaryStatus == LBWakeOK) programPat();
+            // Fuse topology only with the PAT opt-in: the plain probe keeps
+            // touching exactly GMD and the forcewake pair.
+            if (patOptIn && _info.primaryStatus == LBWakeOK) { readTopology(); programPat(); }
             // An error from get may follow a request write. Cleanup is mandatory.
             _info.cleanupStatus = _wake.owned ? lb_forcewake_put(&_wake, &callbacks) : LBWakeIdle;
             _info.completed = _info.primaryStatus == LBWakeOK && _info.cleanupStatus == LBWakeOK;
         }
     }
     closeMapping(); update();
+}
+
+// xe_gt_topology_init() and read_compute_fuses_from_reg(): read-only fuses
+// of the graphics GT, only inside the held wake.
+void LBForceWakeAdapter::readTopology() {
+    _topology = {};
+    const uint32_t *registers = lb_gt_topology_registers();
+    _topoWindow = lb_forcewake_held(&_wake);
+    for (uint32_t i = 0; i < LB_TOPO_REGISTERS; i++)
+        if (!_topoWindow || !read32(registers[i], &_topology.raw[i])) _topology.raw[i] = LB_TOPO_NOT_READ;
+    _topoWindow = false;
+    _topologyStatus = lb_gt_topology_decode(&_topology);
 }
 
 uint32_t LBForceWakeAdapter::reset() {

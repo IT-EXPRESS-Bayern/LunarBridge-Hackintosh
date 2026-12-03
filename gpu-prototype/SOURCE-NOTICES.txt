@@ -47,7 +47,8 @@ with xe_guc.c (log buffer layout and LOG_PARAMS encoding, Copyright 2022
 Intel), xe_guc.c, xe_guc_ct.c, xe_mmio.c with abi/guc_messages_abi.h,
 abi/guc_actions_abi.h, abi/guc_klvs_abi.h and abi/guc_communication_ctb_abi.h
 (MMIO HXG request protocol, CT buffer registration and, with
-xe_guc_hwconfig.c, the hwconfig query for lb_guc_mmio.cpp,
+xe_guc_hwconfig.c, the hwconfig query for lb_guc_mmio.cpp; xe_gt_topology.c and
+xe_hw_engine.c for the fuse topology in lb_gt_topology.cpp,
 Copyright 2014-2022 Intel), xe_lrc.c with regs/xe_lrc_layout.h and regs/xe_engine_regs.h
 (context allocation layout, image dword offsets, ring and context-control
 encodings, descriptor bits,

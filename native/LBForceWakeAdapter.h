@@ -13,6 +13,7 @@
 #include "../gpu-prototype/lb_guc_load.h"
 #include "../gpu-prototype/lb_guc_ads.h"
 #include "../gpu-prototype/lb_guc_mmio.h"
+#include "../gpu-prototype/lb_gt_topology.h"
 #include "../gpu-prototype/lb_diagnostics.h"
 
 // A sleepable service lock serializes all calls. This adapter owns the BAR
@@ -49,7 +50,10 @@ class LBForceWakeAdapter {
     LBForceWakeState _wake{};
     LBForceWakeInfo _info{};
     bool _opened = false;
-    bool _patWindow = false, _gucWindow = false;
+    bool _patWindow = false, _gucWindow = false, _topoWindow = false;
+    LBGtTopology _topology{};
+    uint32_t _topologyStatus = 1;
+    void readTopology();
     uint32_t _patStatus = LB_PAT_NOT_ATTEMPTED;
     LBPatRun _patRun{};
     void programPat();
@@ -85,5 +89,8 @@ public:
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }
     uint32_t patStatus() const { return _patStatus; }
+    // Fuse topology read in the last successful wake; status 0 when decoded.
+    const LBGtTopology &topology() const { return _topology; }
+    uint32_t topologyStatus() const { return _topologyStatus; }
     const LBPatRun &patRun() const { return _patRun; }
 };

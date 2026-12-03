@@ -59,6 +59,15 @@ logGgtt | 0x3d3`. Nach dem Lauf stehen die drei 32-Byte-Zustandsköpfe (Crash,
 Debug, Capture) als `LBGuCLogState` im Bericht, solange der Puffer in
 Quarantäne gehalten wird.
 
+Mit dem PAT-Opt-in liest der Kext im selben Wake vor der PAT-Programmierung
+die Fuse-Topologie des Grafik-GT wie `xe_gt_topology_init()` und
+`read_compute_fuses_from_reg()` (`lb_gt_topology.*`, nur lesend): `XEHP_FUSE4`
+(`0x9114`, CCS-Maske), `MIRROR_FUSE3` (`0x9118`, L3-Knoten und Bankmuster),
+`XELP_EU_ENABLE` (`0x9134`, ein Bit je SIMD16-EU), Geometrie- und
+Compute-DSS (`0x913c`, `0x9144`). Bericht: `LBGTTopology` (roh und
+abgeleitet), `LBGTEUCount`, `LBGTComputeEngines`, `LBGTL3Banks`. Der reine
+Forcewake-Probe bleibt unverändert bei GMD und Forcewake-Paar.
+
 Läuft der uKernel, fragt der Kext wie `xe_guc_hwconfig_init()` zuerst die
 hwconfig-Tabelle ab (Stufe 12): `GET_HWCONFIG` (`0x4100`) mit Adresse und Größe
 null liefert die Größe, ein zweiter Request kopiert sie in einen eigenen
