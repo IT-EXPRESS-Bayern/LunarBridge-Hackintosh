@@ -80,6 +80,13 @@ def decode_properties(properties):
         if isinstance(raw, bytes) and len(raw) == 4 * len(CT_EXCHANGE_FIELDS):
             properties[key + 'Decoded'] = {
                 name: int.from_bytes(raw[4 * i:4 * i + 4], 'little') for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+    raw = properties.get('LBUserSubmitRecoveryExchanges')
+    size = 4 * len(CT_EXCHANGE_FIELDS)
+    if isinstance(raw, bytes) and len(raw) == 5 * size:
+        properties['LBUserSubmitRecoveryExchangesDecoded'] = {
+            step: {name: int.from_bytes(raw[k * size + 4 * i:k * size + 4 * i + 4], 'little')
+                   for i, name in enumerate(CT_EXCHANGE_FIELDS)}
+            for k, step in enumerate(('policy', 'disable', 'deregister', 'register', 'enable'))}
     raw = properties.get('LBFirstEnableEvent')
     if isinstance(raw, bytes) and len(raw) == 32:
         properties['LBFirstEnableEventDecoded'] = {
@@ -140,7 +147,9 @@ def filtered_registry(nodes):
                    'LBUserSubmitSeqno', 'LBUserSubmitObservedSeqno', 'LBUserSubmitStartSeqno',
                    'LBUserSubmitElapsedUs', 'LBUserSubmitRingTail', 'LBUserSubmitTLBSeqno',
                    'LBUserSubmitPinned', 'LBUserSubmitExchange', 'LBUserSubmitTLBExchange',
-                   'LBUserSubmitCompleted',
+                   'LBUserSubmitCompleted', 'LBQueueRecoveryCount', 'LBUserSubmitRecoveryStep',
+                   'LBUserSubmitRecoveryStatus', 'LBUserSubmitRecoveryScheduler',
+                   'LBUserSubmitRecoveryExchanges', 'LBQueueRecovered',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = decode_properties({key: value for key, value in nodes.items() if key in allowed and

@@ -371,6 +371,14 @@ IOReturn LunarBridgePCI::submitUserBatch(uint32_t queue, LBDMAContext *dma, cons
         setProperty("LBUserSubmitExchange", &_userSubmit.submit, sizeof(_userSubmit.submit));
         setProperty("LBUserSubmitTLBExchange", &_userSubmit.tlb, sizeof(_userSubmit.tlb));
         setProperty("LBUserSubmitCompleted", status == kIOReturnSuccess);
+        LBQueueRecovery &recovery = _userSubmit.recovery;
+        if (recovery.step) ++_queueRecoveries;
+        setProperty("LBQueueRecoveryCount", _queueRecoveries, 32);
+        setProperty("LBUserSubmitRecoveryStep", recovery.step, 32);
+        setProperty("LBUserSubmitRecoveryStatus", recovery.status, 32);
+        setProperty("LBUserSubmitRecoveryScheduler", recovery.schedulerStatus, 32);
+        setProperty("LBUserSubmitRecoveryExchanges", &recovery.policy, 5 * sizeof(recovery.policy));
+        setProperty("LBQueueRecovered", recovery.step == 7);
     }
     IOLockLock(_lock);
     _gucBusy = false;
@@ -480,14 +488,14 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBCCSContextDescriptor", _bringup.ccsDescriptor, 64);
     setProperty("LBCCSExchanges", _bringup.ccsExchange, sizeof(_bringup.ccsExchange));
     setProperty("LBComputeJobCompleted", st == LBBringupDone && _bringup.ccsStep == 6);
-    setProperty("LBFuse4", _bringup.fuse4, 32);
-    setProperty("LBLrcWaStep", _bringup.lrcWaStep, 32);
-    setProperty("LBLrcWaStatus", _bringup.lrcWaStatus, 32);
-    setProperty("LBLrcWaDwords", _bringup.lrcWaDwords, 32);
-    setProperty("LBLrcWaOffsets", _bringup.lrcWaOffset, 4 * _bringup.lrcWaCount);
-    setProperty("LBLrcWaReadback", _bringup.lrcWaReadback, 4 * _bringup.lrcWaCount);
-    setProperty("LBLrcWaExchange", &_bringup.lrcWaExchange, sizeof(_bringup.lrcWaExchange));
-    setProperty("LBContextWorkaroundsVerified", st == LBBringupDone && _bringup.lrcWaStep == 4);
+    setProperty("LBFuse4", _bringup.lrcWa.fuse4, 32);
+    setProperty("LBLrcWaStep", _bringup.lrcWa.step, 32);
+    setProperty("LBLrcWaStatus", _bringup.lrcWa.status, 32);
+    setProperty("LBLrcWaDwords", _bringup.lrcWa.dwords, 32);
+    setProperty("LBLrcWaOffsets", _bringup.lrcWa.offset, 4 * _bringup.lrcWa.count);
+    setProperty("LBLrcWaReadback", _bringup.lrcWa.readback, 4 * _bringup.lrcWa.count);
+    setProperty("LBLrcWaExchange", &_bringup.lrcWa.exchange, sizeof(_bringup.lrcWa.exchange));
+    setProperty("LBContextWorkaroundsVerified", st == LBBringupDone && _bringup.lrcWa.step == 4);
     setProperty("LBDSSPerGroup", _bringup.dssPerGroup, 32);
     setProperty("LBDSSSteering", (_bringup.dssGroup << 8) | _bringup.dssInstance, 32);
     setProperty("LBEUWorkarounds", &_bringup.euWa, sizeof(_bringup.euWa));

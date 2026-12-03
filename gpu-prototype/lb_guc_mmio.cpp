@@ -295,6 +295,18 @@ extern "C" uint32_t lb_guc_tlb_inval_full(uint32_t seqno, LBCtMessage *out) {
     return LBGucMmioOK;
 }
 
+extern "C" uint32_t lb_guc_min_preemption_timeout(uint32_t contextId, uint32_t fence, LBCtMessage *out) {
+    if (!out || contextId > 0xffff || !(fence & 0x8000) || fence > 0xffff) return LBGucMmioBadInput;
+    *out = {};
+    out->fence = fence;
+    out->count = 4;
+    out->data[0] = (LB_HXG_TYPE_FAST_REQUEST << LB_HXG_TYPE_SHIFT) | LB_GUC_ACTION_UPDATE_CONTEXT_POLICIES;
+    out->data[1] = contextId;
+    out->data[2] = (LB_GUC_KLV_PREEMPTION_TIMEOUT << 16) | 1;
+    out->data[3] = 1;
+    return LBGucMmioOK;
+}
+
 extern "C" uint32_t lb_guc_hwconfig_lookup(const uint32_t *table, uint32_t bytes, uint32_t attribute,
                                           uint32_t *value) {
     if (!table || !value || (bytes & 3) || bytes > LB_GUC_HWCONFIG_BYTES) return LBGucMmioBadInput;

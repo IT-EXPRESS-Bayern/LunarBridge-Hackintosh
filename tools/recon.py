@@ -752,7 +752,7 @@ def findings(record: dict) -> list[dict]:
             'GuC-scheduled MI_STORE_DATA_IMM after MOCS and the CS workarounds, followed by one store '
             'through a driver-built PPGTT tree, a rebind with GuC TLB invalidation and a second '
             'submission and one batch-buffer job on RCS0 and CCS, with the DSS-steered EU workarounds and the context workaround job, '
-            'then the own kernel through LBSubmitCompute; then default LRCs and interrupts')
+            'then the own kernel through LBSubmitCompute; then interrupts and GT reset')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):

@@ -32,6 +32,9 @@ constexpr uint32_t LB_KLV_G2H_CTB_ADDR = 0x0905, LB_KLV_G2H_CTB_DESC = 0x0906, L
 // heavy mode 0 << 8, FLUSH_CACHE bit 31), completed by a DONE event whose
 // first payload dword is the seqno.
 constexpr uint32_t LB_GUC_ACTION_TLB_INVALIDATION = 0x7000, LB_GUC_ACTION_TLB_INVALIDATION_DONE = 0x7001;
+// HOST2GUC_UPDATE_CONTEXT_POLICIES with the PREEMPTION_TIMEOUT KLV.
+constexpr uint32_t LB_GUC_ACTION_UPDATE_CONTEXT_POLICIES = 0x100B, LB_GUC_KLV_PREEMPTION_TIMEOUT = 0x2002;
+constexpr uint32_t LB_GUC_ACTION_SCHED_CONTEXT_MODE_DONE = 0x1002, LB_GUC_ACTION_DEREGISTER_CONTEXT_DONE = 0x4600;
 constexpr uint32_t LB_GUC_TLB_INVAL_FULL_HEAVY_FLUSH = 1u << 31;
 constexpr uint32_t LB_GT_GDRST = 0x941c, LB_GT_GRDOM_GUC = 1u << 3;
 constexpr uint32_t LB_GUC_RESET_US = 5000, LB_GUC_STATUS_MIA_IN_RESET = 1u << 0;
@@ -95,6 +98,9 @@ LNL_API uint32_t lb_guc_hwconfig_lookup(const uint32_t *table, uint32_t bytes, u
                                        uint32_t *value);
 // One full GT TLB invalidation as a FAST_REQUEST (fence 0x8000 | seqno).
 LNL_API uint32_t lb_guc_tlb_inval_full(uint32_t seqno, LBCtMessage *out);
+// set_min_preemption_timeout(): one context's preemption timeout set to 1 us
+// as a FAST_REQUEST with `fence` (bit 15 set).
+LNL_API uint32_t lb_guc_min_preemption_timeout(uint32_t contextId, uint32_t fence, LBCtMessage *out);
 // GDRST GuC-domain reset; *gdrst and *gucStatus are the last values read.
 LNL_API uint32_t lb_guc_reset(const LBForceWakeState *wake, const LBRegisterIO *io,
                               uint32_t *gdrst, uint32_t *gucStatus);

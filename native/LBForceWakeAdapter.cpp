@@ -807,59 +807,59 @@ void LBForceWakeAdapter::runBatchJob(uint8_t *buffer, const LBGucBuffers &r,
     out->jobStep = 4;
 }
 
-void LBForceWakeAdapter::runWaJob(uint8_t *buffer, const LBGucBuffers &r,
-                                  LBGuCSchedulerContext *context, uint32_t *ringWords,
-                                  uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out) {
+void LBForceWakeAdapter::runWaJob(uint8_t *buffer, const LBGucBuffers &r, uint32_t ggttBase,
+                                  LBGuCSchedulerContext *context, uint32_t *ringWords, uint32_t *imageWords,
+                                  uint32_t pphwsp, uint32_t seqno, uint32_t fence, LBLrcWaRun *out) {
     auto callbacks = io();
-    const uint32_t ggttBase = out->targetGgtt - r.target;
     LBLrcWaPlan plan{};
-    if (!read32(LB_XEHP_FUSE4, &out->fuse4)) { out->lrcWaStatus = LBGucMmioIO; return; }
-    out->lrcWaStatus = lb_xe2_lrc_wa_plan(LBLrcRenderClass, LB_RENDER_RING_BASE, _graphicsRevid, out->fuse4, &plan);
+    if (!read32(LB_XEHP_FUSE4, &out->fuse4)) { out->status = LBGucMmioIO; return; }
+    out->status = lb_xe2_lrc_wa_plan(LBLrcRenderClass, LB_RENDER_RING_BASE, _graphicsRevid, out->fuse4, &plan);
     auto *batch = reinterpret_cast<uint32_t *>(buffer + r.batch);
     auto *readback = reinterpret_cast<uint32_t *>(buffer + r.remap + LB_LRC_WA_READBACK);
-    if (out->lrcWaStatus == LBLrcOK) {
-        out->lrcWaCount = plan.count;
-        for (uint32_t i = 0; i < plan.count; ++i) { out->lrcWaOffset[i] = plan.offset[i]; readback[i] = 0; }
-        out->lrcWaStatus = lb_xe2_lrc_wa_job(&plan, LBLrcRenderClass, ggttBase + r.remap + LB_LRC_WA_READBACK,
-                                             batch, LB_GPU_PAGE / 4, &out->lrcWaDwords);
+    if (out->status == LBLrcOK) {
+        out->count = plan.count;
+        for (uint32_t i = 0; i < plan.count; ++i) { out->offset[i] = plan.offset[i]; readback[i] = 0; }
+        out->status = lb_xe2_lrc_wa_job(&plan, LBLrcRenderClass, ggttBase + r.remap + LB_LRC_WA_READBACK,
+                                        batch, LB_GPU_PAGE / 4, &out->dwords);
     }
-    if (out->lrcWaStatus != LBLrcOK) return;
-    const LBRingJob job{LBLrcRenderClass, out->lrcGgtt + (pphwsp - r.lrc), uint64_t(ggttBase) + r.batch,
-                        LB_JOB_SEQNO + 1, LB_RING_JOB_GGTT_BATCH, _graphicsRevid, LB_RENDER_RING_BASE};
+    if (out->status != LBLrcOK) return;
+    const LBRingJob job{LBLrcRenderClass, ggttBase + pphwsp, uint64_t(ggttBase) + r.batch,
+                        seqno, LB_RING_JOB_GGTT_BATCH, _graphicsRevid, LB_RENDER_RING_BASE};
     const uint32_t at = imageWords[LB_CTX_RING_TAIL] / 4;
     uint32_t dwords = 0;
-    out->lrcWaStatus = lb_ring_job_emit(&job, ringWords + at, LB_RING_JOB_MAX_DWORDS, &dwords);
-    if (out->lrcWaStatus != LBLrcOK) return;
+    out->status = lb_ring_job_emit(&job, ringWords + at, LB_RING_JOB_MAX_DWORDS, &dwords);
+    if (out->status != LBLrcOK) return;
     LBGuCSchedulerPacket packet{};
-    out->schedulerStatus = lb_guc_scheduler_encode(context, 1, 1, LBGuCSubmit, nullptr, 0x8004, &packet);
-    if (out->schedulerStatus != LBGuCSchedulerOK) { out->lrcWaStatus = LBGucMmioProtocol; return; }
-    out->lrcWaStep = 1;
+    out->schedulerStatus = lb_guc_scheduler_encode(context, 1, context->epoch, LBGuCSubmit, nullptr, fence, &packet);
+    if (out->schedulerStatus != LBGuCSchedulerOK) { out->status = LBGucMmioProtocol; return; }
+    out->step = 1;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     imageWords[LB_CTX_RING_TAIL] = (at + dwords) * 4;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     LBCtMessage reply{};
-    out->lrcWaStatus = lb_guc_ct_post(&_wake, &callbacks, buffer + r.ct, LB_CT_BYTES, &packet.message, 0,
-                                      LB_GUC_CT_REPLY_US, &out->lrcWaExchange, sizeof(out->lrcWaExchange), &reply);
-    if (out->lrcWaStatus == LBGucMmioOK) out->schedulerStatus = lb_guc_scheduler_commit(context, 1, 1, &packet);
-    if (out->lrcWaStatus != LBGucMmioOK || out->schedulerStatus != LBGuCSchedulerOK) {
-        if (out->lrcWaStatus == LBGucMmioOK) out->lrcWaStatus = LBGucMmioProtocol;
+    out->status = lb_guc_ct_post(&_wake, &callbacks, buffer + r.ct, LB_CT_BYTES, &packet.message, 0,
+                                 LB_GUC_CT_REPLY_US, &out->exchange, sizeof(out->exchange), &reply);
+    if (out->status == LBGucMmioOK)
+        out->schedulerStatus = lb_guc_scheduler_commit(context, 1, context->epoch, &packet);
+    if (out->status != LBGucMmioOK || out->schedulerStatus != LBGuCSchedulerOK) {
+        if (out->status == LBGucMmioOK) out->status = LBGucMmioProtocol;
         return;
     }
-    out->lrcWaStep = 2;
-    const auto *seqno = reinterpret_cast<const uint32_t *>(buffer + pphwsp + LB_LRC_SEQNO_OFFSET);
+    out->step = 2;
+    const auto *seen = reinterpret_cast<const uint32_t *>(buffer + pphwsp + LB_LRC_SEQNO_OFFSET);
     const uint64_t begin = clockThunk(this);
-    while (__atomic_load_n(seqno, __ATOMIC_ACQUIRE) != LB_JOB_SEQNO + 1) {
+    while (__atomic_load_n(seen, __ATOMIC_ACQUIRE) != seqno) {
         if (static_cast<uint32_t>(clockThunk(this) - begin) >= LB_FIRST_SUBMIT_TIMEOUT_US) {
-            out->lrcWaStatus = LBGucMmioTimeout; return;
+            out->status = LBGucMmioTimeout; return;
         }
-        if (!sleepThunk(this, 10)) { out->lrcWaStatus = LBGucMmioIO; return; }
+        if (!sleepThunk(this, 10)) { out->status = LBGucMmioIO; return; }
     }
-    out->lrcWaStep = 3;
+    out->step = 3;
     for (uint32_t i = 0; i < plan.count; ++i) {
-        out->lrcWaReadback[i] = __atomic_load_n(readback + i, __ATOMIC_ACQUIRE);
-        if ((out->lrcWaReadback[i] & plan.set[i]) != plan.set[i]) out->lrcWaStatus = LBGucMmioUnexpectedData;
+        out->readback[i] = __atomic_load_n(readback + i, __ATOMIC_ACQUIRE);
+        if ((out->readback[i] & plan.set[i]) != plan.set[i]) out->status = LBGucMmioUnexpectedData;
     }
-    if (out->lrcWaStatus == LBGucMmioOK) out->lrcWaStep = 4;
+    if (out->status == LBGucMmioOK) out->step = 4;
 }
 
 void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase,
@@ -868,6 +868,7 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
     out->stage = LBBringupContext;
     out->ppgttStatus = LBVmInput;          // tree not built
     out->ppgttResult = LBGucMmioFailure;   // PPGTT store not observed
+    _ggttBase = static_cast<uint32_t>(ggttBase);
     out->lrcGgtt = static_cast<uint32_t>(ggttBase + r.lrc);
     out->targetGgtt = static_cast<uint32_t>(ggttBase + r.target);
     LBLrcLayout layout{};
@@ -1013,15 +1014,16 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
                 runBatchJob(buffer, r, &context, ringWords, words,
                             static_cast<uint32_t>(r.lrc + layout.pphwspOffset), out);
             if (out->jobStep == 4)
-                runWaJob(buffer, r, &context, ringWords, words,
-                         static_cast<uint32_t>(r.lrc + layout.pphwspOffset), out);
+                runWaJob(buffer, r, static_cast<uint32_t>(ggttBase), &context, ringWords, words,
+                         static_cast<uint32_t>(r.lrc + layout.pphwspOffset), LB_JOB_SEQNO + 1, 0x8004,
+                         &out->lrcWa);
             // A job written to the ring but never seen complete leaves the queue unusable.
-            if (out->jobStep == 4 && (out->lrcWaStep == 0 || out->lrcWaStep >= 3))
+            if (out->jobStep == 4 && (out->lrcWa.step == 0 || out->lrcWa.step >= 3))
                 _queues[LB_QUEUE_RENDER] = {context, static_cast<uint32_t>(r.lrc + layout.ringOffset),
                           static_cast<uint32_t>(r.lrc + layout.imageOffset),
                           static_cast<uint32_t>(r.lrc + layout.pphwspOffset),
                           static_cast<uint32_t>(out->lrcGgtt + layout.pphwspOffset),
-                          words[LB_CTX_RING_TAIL], LB_JOB_SEQNO + (out->lrcWaStep >= 3 ? 2 : 1), 1,
+                          words[LB_CTX_RING_TAIL], LB_JOB_SEQNO + (out->lrcWa.step >= 3 ? 2 : 1), 1,
                           LBLrcRenderClass, LB_RENDER_RING_BASE};
             if (out->jobStep == 4 && out->ccsInstance != LB_CCS_NONE) runComputeJob(buffer, r, out);
             return;
@@ -1031,6 +1033,122 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
         }
         if (!sleepThunk(this, 10)) { out->ppgttResult = LBGucMmioIO; return; }
     }
+}
+
+// One scheduler transition of a recovery: encode, post (awaiting `event` if
+// set), commit, and for awaited events parse the reply into `phase`.
+static uint32_t lb_recovery_step(const LBForceWakeState *wake, const LBRegisterIO *io, uint8_t *ct,
+                                 LBGuCSchedulerContext *context, uint32_t operation,
+                                 const LBGuCSchedulerRegistration *registration, uint32_t fence,
+                                 uint32_t event, uint32_t phase, LBGucCtExchange *run, uint32_t *scheduler) {
+    LBGuCSchedulerPacket packet{};
+    LBCtMessage reply{};
+    *scheduler = lb_guc_scheduler_encode(context, 1, context->epoch, operation, registration, fence, &packet);
+    if (*scheduler != LBGuCSchedulerOK) return LBGucMmioProtocol;
+    uint32_t status = lb_guc_ct_post(wake, io, ct, LB_CT_BYTES, &packet.message, event, LB_GUC_CT_REPLY_US,
+                                     run, sizeof(*run), &reply);
+    if (status != LBGucMmioOK) return status;
+    *scheduler = lb_guc_scheduler_commit(context, 1, context->epoch, &packet);
+    if (*scheduler == LBGuCSchedulerOK && event) {
+        LBGuCSchedulerObservation observed{};
+        *scheduler = lb_guc_scheduler_receive(context, 1, context->epoch, &reply, &observed);
+    }
+    if (*scheduler == LBGuCSchedulerOK && context->phase != phase) *scheduler = LBGuCSchedulerState;
+    return *scheduler == LBGuCSchedulerOK ? static_cast<uint32_t>(LBGucMmioOK)
+                                          : static_cast<uint32_t>(LBGucMmioProtocol);
+}
+
+// guc_exec_queue_timedout_job() for a hung queue: set_min_preemption_timeout(),
+// SCHED_CONTEXT_MODE_SET disable and its MODE_DONE (the GuC preempts, or
+// resets the engine when the context does not yield), then
+// DEREGISTER_CONTEXT and DEREGISTER_DONE. After that the GuC no longer reads
+// the LRC. Linux bans such a queue; here rebuildQueue() replaces it.
+bool LBForceWakeAdapter::stopQueue(uint8_t *buffer, const LBGucBuffers &r, uint32_t queue, LBQueueRecovery *out) {
+    auto callbacks = io();
+    Queue &q = _queues[queue];
+    LBGuCSchedulerContext context = q.context;
+    uint8_t *ct = buffer + r.ct;
+    LBCtMessage message{}, reply{};
+    out->contextId = context.contextId;
+    out->status = lb_guc_min_preemption_timeout(context.contextId, LB_RECOVERY_FENCE, &message);
+    if (out->status == LBGucMmioOK)
+        out->status = lb_guc_ct_post(&_wake, &callbacks, ct, LB_CT_BYTES, &message, 0, LB_GUC_CT_REPLY_US,
+                                     &out->policy, sizeof(out->policy), &reply);
+    if (out->status != LBGucMmioOK) return false;
+    out->step = 1;
+    out->status = lb_recovery_step(&_wake, &callbacks, ct, &context, LBGuCDisable, nullptr, LB_RECOVERY_FENCE + 1,
+                                   LB_GUC_ACTION_SCHED_CONTEXT_MODE_DONE, LBGuCDisabledEventObserved,
+                                   &out->disable, &out->schedulerStatus);
+    if (out->status != LBGucMmioOK) return false;
+    out->step = 2;
+    out->status = lb_recovery_step(&_wake, &callbacks, ct, &context, LBGuCDeregister, nullptr, LB_RECOVERY_FENCE + 2,
+                                   LB_GUC_ACTION_DEREGISTER_CONTEXT_DONE, LBGuCDeregisterEventObserved,
+                                   &out->deregister, &out->schedulerStatus);
+    if (out->status != LBGucMmioOK) return false;
+    out->step = 3;
+    q.context = context;
+    return true;
+}
+
+// A fresh LRC at the same place (prologue only in the ring), registered and
+// enabled under the same GuC ID with the next epoch; the render queue then
+// runs the context workaround job again, as every new Linux context starts
+// from the default LRC that carries it.
+void LBForceWakeAdapter::rebuildQueue(uint8_t *buffer, const LBGucBuffers &r, uint32_t queue, LBQueueRecovery *out) {
+    auto callbacks = io();
+    Queue &q = _queues[queue];
+    LBLrcLayout layout{};
+    LBLrcImage image{};
+    out->status = lb_lrc_layout(q.engineClass, LB_LRC_DEFAULT_RING_BYTES, 0, &layout, sizeof(layout));
+    if (out->status != LBLrcOK) return;
+    const uint32_t lrc = static_cast<uint32_t>(q.pphwsp - layout.pphwspOffset);
+    const uint32_t lrcGgtt = static_cast<uint32_t>(q.pphwspGgtt - layout.pphwspOffset);
+    uint32_t ring[LB_LRC_MAX_PROLOGUE + 1] = {}, dwords = 0, skeleton = 0;
+    out->status = lb_lrc_build(&layout, lrcGgtt, r.tableDma[0], 1, 0, &image, sizeof(image));
+    if (out->status != LBLrcOK) return;
+    for (uint32_t i = 0; i < image.prologueDwords; ++i) ring[dwords++] = image.prologue[i];
+    if (dwords & 1) ring[dwords++] = LB_MI_NOOP;
+    out->status = lb_lrc_build(&layout, lrcGgtt, r.tableDma[0], 1, dwords * 4, &image, sizeof(image));
+    auto *words = reinterpret_cast<uint32_t *>(buffer + lrc + layout.imageOffset);
+    const uint32_t capacity = static_cast<uint32_t>(layout.imageBytes / 4);
+    if (out->status == LBLrcOK) {
+        for (uint64_t i = 0; i < layout.totalBytes; ++i) buffer[lrc + i] = 0;
+        out->status = lb_lrc_skeleton(q.engineClass, q.mmioBase, words, capacity, &skeleton);
+    }
+    if (out->status == LBLrcOK) out->status = lb_lrc_apply(&image, words, capacity);
+    if (out->status != LBLrcOK) return;
+    auto *ringWords = reinterpret_cast<uint32_t *>(buffer + lrc + layout.ringOffset);
+    for (uint32_t i = 0; i < dwords; ++i) ringWords[i] = ring[i];
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    out->step = 4;
+
+    LBGuCSchedulerContext context{};
+    out->schedulerStatus = lb_guc_scheduler_init(&context, 1, q.context.contextId, q.context.epoch + 1);
+    if (out->schedulerStatus != LBGuCSchedulerOK) { out->status = LBGucMmioProtocol; return; }
+    const LBGuCSchedulerRegistration registration{image.descriptor, q.engineClass, 1, {0, 0}};
+    uint8_t *ct = buffer + r.ct;
+    out->status = lb_recovery_step(&_wake, &callbacks, ct, &context, LBGuCRegister, &registration,
+                                   LB_RECOVERY_FENCE + 3, 0, LBGuCRegisterCommitted,
+                                   &out->registration, &out->schedulerStatus);
+    if (out->status != LBGucMmioOK) return;
+    out->step = 5;
+    out->status = lb_recovery_step(&_wake, &callbacks, ct, &context, LBGuCEnable, nullptr, LB_RECOVERY_FENCE + 4,
+                                   LB_GUC_ACTION_SCHED_CONTEXT_MODE_DONE, LBGuCEnabledEventObserved,
+                                   &out->enable, &out->schedulerStatus);
+    if (out->status != LBGucMmioOK) return;
+    out->step = 6;
+    q.context = context;
+    q.tail = dwords * 4;
+    q.seqno = LB_JOB_SEQNO;
+    if (q.engineClass == LBLrcRenderClass) {
+        runWaJob(buffer, r, _ggttBase, &q.context, ringWords, words, q.pphwsp, LB_JOB_SEQNO,
+                 LB_RECOVERY_FENCE + 5, &out->wa);
+        if (out->wa.step < 3) { out->status = out->wa.status; return; }
+        q.tail = words[LB_CTX_RING_TAIL];
+        q.seqno = LB_JOB_SEQNO + 1;
+    }
+    out->step = 7;
+    q.ready = 1;
 }
 
 // LBSubmit: bind the client pages at LB_USER_VA, append one job to the render
@@ -1087,7 +1205,7 @@ void LBForceWakeAdapter::submitUser(IOPCIDevice *pci, IOService *owner, uint32_t
         const uint32_t at = q.tail / 4;
         for (uint32_t i = 0; i < out->dwords; ++i) ring[(at + i) % ringDwords] = job[i];
         out->ringTail = ((at + out->dwords) % ringDwords) * 4;
-        out->status = lb_guc_scheduler_encode(&q.context, 1, 1, LBGuCSubmit, nullptr,
+        out->status = lb_guc_scheduler_encode(&q.context, 1, q.context.epoch, LBGuCSubmit, nullptr,
                                               LB_USER_FENCE_BASE | (q.seqno & 0xff), &packet);
     }
     if (out->step == 1 && out->status == LBGuCSchedulerOK) {
@@ -1119,6 +1237,10 @@ void LBForceWakeAdapter::submitUser(IOPCIDevice *pci, IOService *owner, uint32_t
             q.ready = 1;
         }
     }
+    // A job posted but not seen complete: stop its context before the pages
+    // go, as the Linux TDR disables scheduling before it signals anything.
+    bool stopped = false;
+    if (out->step == 2 || (out->step == 1 && !q.ready)) stopped = stopQueue(buffer, r, queue, &out->recovery);
     // Unbind whatever was bound; a stale translation would let the GPU reach
     // pages the client may free, so a failed invalidation pins them.
     if (out->step >= 1) {
@@ -1137,6 +1259,7 @@ void LBForceWakeAdapter::submitUser(IOPCIDevice *pci, IOService *owner, uint32_t
         if (result != LBGucMmioOK) { out->pinned = 1; q.ready = 0; }
         if (ran == 3) { out->status = result; if (result == LBGucMmioOK) out->step = 4; }
     }
+    if (stopped && !out->pinned) rebuildQueue(buffer, r, queue, &out->recovery);
     _gucWindow = false;
     if (_wake.owned) {
         out->releaseStatus = lb_forcewake_put(&_wake, &callbacks);

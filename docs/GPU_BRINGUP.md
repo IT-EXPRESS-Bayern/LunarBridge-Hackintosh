@@ -252,6 +252,22 @@ Kontext 2, eigener Ring und PPHWSP, dieselbe PPGTT und dieselbe TLB-Seqno.
 Das ist der Weg, den compute-runtime auf Xe2 für Compute nimmt.
 `LBUserSubmitQueue` nennt die Queue des letzten Aufrufs (0 Render, 1 Compute).
 
+Hängt ein Client-Job (Seqno nach 2 s nicht gesehen), stoppt der Treiber den
+Kontext, bevor er die Seiten löst, wie `guc_exec_queue_timedout_job()` in
+`xe_guc_submit.c`: `HOST2GUC_UPDATE_CONTEXT_POLICIES` mit Preemption-Timeout
+1 µs (`set_min_preemption_timeout()`), `SCHED_CONTEXT_MODE_SET` Disable bis
+`MODE_DONE` (der GuC preemptet oder setzt die Engine zurück; ein
+`CONTEXT_RESET`-Ereignis unterwegs wird mitgezählt), dann
+`DEREGISTER_CONTEXT` bis `DEREGISTER_DONE`. Danach liest der GuC die LRC nicht
+mehr. Linux sperrt eine solche Queue; hier baut der Treiber sie nach Entbinden
+und TLB-Invalidierung neu: frische LRC an derselben Stelle, Registrierung und
+Aktivierung unter derselben GuC-ID mit neuer Epoche, auf der Render-Queue
+noch einmal der Workaround-Job. `LBUserSubmitRecoveryStep`: 1 Policy, 2
+deaktiviert, 3 deregistriert, 4 LRC neu, 5 registriert, 6 aktiviert, 7 bereit
+(`LBQueueRecovered`); `LBQueueRecoveryCount` zählt die Versuche,
+`LBUserSubmitRecoveryExchanges` hält die fünf CT-Austausche. Antwortet der GuC
+auf das Disable nicht, bleibt die Queue gesperrt; ein GT-Reset fehlt noch.
+
 Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
 Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
 (Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/

@@ -97,12 +97,35 @@ constexpr uint32_t LB_LRC_WA_READBACK = 0x800;
 constexpr uint64_t LB_USER_VA = LB_FIRST_PPGTT_VA + 0x100000;
 // LBSubmit runs on the render queue, LBSubmitCompute on the first CCS.
 constexpr uint32_t LB_QUEUE_RENDER = 0, LB_QUEUE_COMPUTE = 1, LB_QUEUE_COUNT = 2;
+// H2G fences of a queue recovery: policy, disable, deregister, register,
+// enable, workaround job. Each rebuilt context starts a fresh ledger.
+constexpr uint32_t LB_RECOVERY_FENCE = 0x8200;
 constexpr uint32_t LB_USER_FENCE_BASE = 0x8100, LB_USER_SUBMIT_TIMEOUT_US = 2000000;
+// Context workaround job (emit_wa_job): step, status, XEHP_FUSE4, batch
+// dwords, entries, scheduler status, read-back values, planned offsets, CT.
+struct LBLrcWaRun {
+    uint32_t step, status, fuse4, dwords, count, schedulerStatus;
+    uint32_t readback[LB_LRC_WA_MAX], offset[LB_LRC_WA_MAX];
+    LBGucCtExchange exchange;
+};
+// A timed-out job's queue, as guc_exec_queue_timedout_job() leaves it: the
+// minimum preemption timeout, scheduling disabled (MODE_DONE), the context
+// deregistered (DEREGISTER_DONE); then this driver builds the queue anew.
+// step: 1 policy sent, 2 disabled, 3 deregistered, 4 LRC rebuilt,
+// 5 registered, 6 enabled, 7 ready (render: workaround job ran again).
+struct LBQueueRecovery {
+    uint32_t step, status, schedulerStatus, contextId;
+    LBGucCtExchange policy, disable, deregister, registration, enable;
+    LBLrcWaRun wa;
+};
+static_assert(__builtin_offsetof(LBQueueRecovery, enable) - __builtin_offsetof(LBQueueRecovery, policy) ==
+              4 * sizeof(LBGucCtExchange), "recovery exchanges are published as one block");
 struct LBUserSubmit {
     uint32_t step, status, pages, seqno;
     uint32_t observedSeqno, startSeqno, dwords, ringTail;
     uint32_t elapsedUs, tlbSeqno, pinned, releaseStatus;
     LBGucCtExchange submit, tlb;
+    LBQueueRecovery recovery;
 };
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
@@ -150,11 +173,7 @@ struct LBGucBringup {
     // EU workaround run of the RCS reg_sr.
     uint32_t dssPerGroup, dssGroup, dssInstance, euReserved;
     LBPatRun euWa;
-    // Context workaround job: step, status, XEHP_FUSE4, batch dwords, entries,
-    // the read-back values, the planned offsets and the CT exchange.
-    uint32_t lrcWaStep, lrcWaStatus, fuse4, lrcWaDwords, lrcWaCount, lrcWaReserved;
-    uint32_t lrcWaReadback[LB_LRC_WA_MAX], lrcWaOffset[LB_LRC_WA_MAX];
-    LBGucCtExchange lrcWaExchange;
+    LBLrcWaRun lrcWa;
 };
 
 class LBForceWakeAdapter {
@@ -187,8 +206,15 @@ class LBForceWakeAdapter {
     void runBatchJob(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
                      uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out);
     void runComputeJob(uint8_t *buffer, const LBGucBuffers &r, LBGucBringup *out);
-    void runWaJob(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
-                  uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out);
+    // The workaround job as job `seqno` on the render context whose PPHWSP is
+    // at buffer offset pphwsp; ggttBase maps buffer offsets to GGTT.
+    void runWaJob(uint8_t *buffer, const LBGucBuffers &r, uint32_t ggttBase, LBGuCSchedulerContext *context,
+                  uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, uint32_t seqno, uint32_t fence,
+                  LBLrcWaRun *out);
+    // After a timeout: stop the queue's context, then (rebuild) build it again.
+    bool stopQueue(uint8_t *buffer, const LBGucBuffers &r, uint32_t queue, LBQueueRecovery *out);
+    void rebuildQueue(uint8_t *buffer, const LBGucBuffers &r, uint32_t queue, LBQueueRecovery *out);
+    uint32_t _ggttBase = 0;
     uint32_t _graphicsRevid = 0;
     uint32_t _engineBase = LB_RENDER_RING_BASE;
     uint32_t _euSteer = 0;

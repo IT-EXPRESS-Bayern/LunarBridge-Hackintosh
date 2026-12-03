@@ -34,7 +34,7 @@ class LunarBridgePCI : public IOService {
     LBGucBuffers _gucRegions{};
     bool _gucQuarantined = false, _gucEnabled = false, _gucBusy = false;
     LBUserSubmit _userSubmit{};
-    uint32_t _userSubmits = 0;
+    uint32_t _userSubmits = 0, _queueRecoveries = 0;
     void publishSnapshot();
     void publishBringup();
     void bringUpGuc(const void *firmware, uint32_t bytes);
