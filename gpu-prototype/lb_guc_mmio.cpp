@@ -23,7 +23,7 @@ uint32_t wait(const LBRegisterIO *io, uint32_t reg, uint32_t mask, uint32_t valu
     return (*last & mask) == value ? LBGucMmioOK : LBGucMmioTimeout;
 }
 uint32_t self_cfg(const LBForceWakeState *wake, const LBRegisterIO *io, uint32_t key,
-                  uint32_t len, uint64_t value, LBGucCtRun *run) {
+                  uint32_t len, uint64_t value, LBGucMmioRun *run) {
     const uint32_t request[4] = {request_header(LB_GUC_ACTION_SELF_CFG), (key << 16) | len,
                                  uint32_t(value), uint32_t(value >> 32)};
     uint32_t accepted = 0;
@@ -40,7 +40,7 @@ extern "C" int lb_guc_mmio_register_allowed(uint32_t offset) {
 
 extern "C" uint32_t lb_guc_mmio_send(const LBForceWakeState *wake, const LBRegisterIO *io,
                                      const uint32_t *request, uint32_t dwords,
-                                     LBGucCtRun *run, uint32_t *data0) {
+                                     LBGucMmioRun *run, uint32_t *data0) {
     if (!io || !io->read32 || !io->write32 || !io->sleepUs || !io->nowUs || !request || !run ||
         !data0 || !dwords || dwords > LB_GUC_VF_SW_FLAG_COUNT || (request[0] & LB_HXG_ORIGIN) ||
         type_of(request[0]) != LB_HXG_TYPE_REQUEST)
@@ -88,8 +88,36 @@ extern "C" uint32_t lb_guc_mmio_send(const LBForceWakeState *wake, const LBRegis
     return LBGucMmioOK;
 }
 
+extern "C" uint32_t lb_guc_hwconfig_query(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                          uint32_t bufferGgtt, uint32_t capacity,
+                                          LBGucMmioRun *run, uint32_t runBytes, uint32_t *bytes) {
+    if (!run || runBytes < sizeof(*run) || !bytes) return LBGucMmioBadInput;
+    *run = {};
+    run->abi = LB_GUC_MMIO_ABI;
+    run->structBytes = sizeof(*run);
+    *bytes = 0;
+    if ((bufferGgtt & 0xfff) || !capacity || uint64_t(bufferGgtt) + capacity > (uint64_t(1) << 32))
+        return run->result = LBGucMmioBadInput;
+    // send_get_hwconfig(guc, 0, 0) answers with the table size in DATA0.
+    run->step = 1;
+    const uint32_t query[4] = {request_header(LB_GUC_ACTION_GET_HWCONFIG), 0, 0, 0};
+    uint32_t size = 0;
+    uint32_t status = lb_guc_mmio_send(wake, io, query, 4, run, &size);
+    if (status != LBGucMmioOK) return run->result = status;
+    *bytes = size;
+    if (!size) return run->result = LBGucMmioUnexpectedData;
+    if (size > capacity) return run->result = LBGucMmioTooLarge;
+    run->step = 2;
+    const uint32_t copy[4] = {request_header(LB_GUC_ACTION_GET_HWCONFIG), bufferGgtt, 0, size};
+    uint32_t ignored = 0;
+    status = lb_guc_mmio_send(wake, io, copy, 4, run, &ignored);
+    if (status != LBGucMmioOK) return run->result = status;
+    run->step = 0;
+    return run->result = LBGucMmioOK;
+}
+
 extern "C" uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegisterIO *io,
-                                     uint32_t ctGgtt, LBGucCtRun *run, uint32_t runBytes) {
+                                     uint32_t ctGgtt, LBGucMmioRun *run, uint32_t runBytes) {
     if (!run || runBytes < sizeof(*run)) return LBGucMmioBadInput;
     *run = {};
     run->abi = LB_GUC_MMIO_ABI;

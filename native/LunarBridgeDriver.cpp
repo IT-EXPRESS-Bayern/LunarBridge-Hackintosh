@@ -215,7 +215,7 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _bringup.stage = LBBringupOpen;
     auto pci = OSDynamicCast(IOPCIDevice, getProvider());
     // One buffer: the image, the minimal ADS sized by the CSS private data, the
-    // zeroed GuC log and the zeroed CT buffer, each page-aligned.
+    // zeroed GuC log, hwconfig table and CT buffer, each page-aligned.
     LBGuCFirmwareLayout css{};
     LBGucAdsLayout ads{};
     if (lb_guc_parse_css(static_cast<const uint8_t *>(firmware), bytes, &css) != LBFirmwareOK ||
@@ -224,9 +224,13 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     }
     const uint64_t adsOffset = (uint64_t(bytes) + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
     const uint64_t logOffset = (adsOffset + ads.totalBytes + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
-    const uint64_t ctOffset = logOffset + LB_GUC_LOG_BYTES;
-    const uint64_t rounded = ctOffset + LB_CT_BYTES;
+    const uint64_t rounded = logOffset + LB_GUC_LOG_BYTES + LB_GUC_HWCONFIG_BYTES + LB_CT_BYTES;
     if (!pci || _gucImage || rounded > LB_VM_MAX_BUFFER) { _bringup.status = kIOReturnBadArgument; return; }
+    _gucRegions.ads = static_cast<uint32_t>(adsOffset);
+    _gucRegions.log = static_cast<uint32_t>(logOffset);
+    _gucRegions.hwconfig = _gucRegions.log + LB_GUC_LOG_BYTES;
+    _gucRegions.ct = _gucRegions.hwconfig + LB_GUC_HWCONFIG_BYTES;
+    _gucRegions.end = static_cast<uint32_t>(rounded);
     _gucImage = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, rounded, LB_GPU_PAGE);
     _gucBinding = static_cast<LBGgttBinding *>(IOMalloc(sizeof(LBGgttBinding)));
     _gucPlan = static_cast<LBGucLoadPlan *>(IOMalloc(sizeof(LBGucLoadPlan)));
@@ -246,14 +250,12 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     if (_bringup.status != LBVmOK) { freeGucResources(); return; }
     IOLockLock(_hardwareLock);
     if (_forcewake.drained())
-        _forcewake.bringUpGuc(pci, this, _gucBinding, image, bytes, static_cast<uint32_t>(adsOffset),
-                              static_cast<uint32_t>(logOffset), static_cast<uint32_t>(ctOffset),
-                              &ads, _gucPlan, &_bringup);
+        _forcewake.bringUpGuc(pci, this, _gucBinding, image, bytes, &_gucRegions, &ads, _gucPlan, &_bringup);
     else
         _bringup.status = kIOReturnBusy;
     IOLockUnlock(_hardwareLock);
     // Any written PTE may still be cached or used by the GuC: keep everything.
-    if (_bringup.ggtt.ptesWritten) { _gucQuarantined = true; _gucLogOffset = static_cast<uint32_t>(logOffset); }
+    if (_bringup.ggtt.ptesWritten) _gucQuarantined = true;
     else freeGucResources();
     IOLog("[LunarBridge] GuC bring-up stage=%u status=0x%08x guc=0x%08x ptes=%u ct=%u/0x%08x\n",
           _bringup.stage, _bringup.status, _bringup.load.status.state, _bringup.ggtt.ptesWritten,
@@ -301,10 +303,16 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCScratch15", _bringup.ct.scratch15, 32);
     // Crash, debug and capture state headers as the GuC left them; only the
     // quarantined buffer can still hold them.
-    if (_gucQuarantined && _gucImage && _gucLogOffset) {
+    if (_gucQuarantined && _gucImage && _gucRegions.end) {
         auto bytes = static_cast<uint8_t *>(_gucImage->getBytesNoCopy());
-        setProperty("LBGuCLogState", bytes + _gucLogOffset, LB_GUC_LOG_STATE_BYTES);
+        setProperty("LBGuCLogState", bytes + _gucRegions.log, LB_GUC_LOG_STATE_BYTES);
+        // The hwconfig KLV table as the GuC copied it.
+        if (_bringup.hwconfig.result == LBGucMmioOK && _bringup.hwconfigBytes <= LB_GUC_HWCONFIG_BYTES)
+            setProperty("LBGuCHwconfig", bytes + _gucRegions.hwconfig, _bringup.hwconfigBytes);
     }
+    setProperty("LBGuCHwconfigBytes", _bringup.hwconfigBytes, 32);
+    setProperty("LBGuCHwconfigStep", _bringup.hwconfig.step, 32);
+    setProperty("LBGuCHwconfigReply", _bringup.hwconfig.replyHeader, 32);
 }
 
 void LunarBridgePCI::stop(IOService *provider) {

@@ -256,15 +256,18 @@ bool LBForceWakeAdapter::open(IOPCIDevice *pci, IOService *owner, uint64_t minim
 }
 
 void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LBGgttBinding *binding,
-                                    uint8_t *buffer, uint32_t firmwareBytes, uint32_t adsOffset,
-                                    uint32_t logOffset, uint32_t ctOffset, const LBGucAdsLayout *ads, LBGucLoadPlan *scratch,
+                                    uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,
+                                    const LBGucAdsLayout *ads, LBGucLoadPlan *scratch,
                                     LBGucBringup *out) {
     if (!out) return;
     *out = {};
     out->stage = LBBringupOpen;
-    if (!pci || !owner || !binding || !buffer || !ads || !scratch || !drained() ||
-        adsOffset < firmwareBytes || (adsOffset & (LB_GPU_PAGE - 1)) ||
-        uint64_t(adsOffset) + ads->totalBytes > binding->plan.bytes) return;
+    if (!pci || !owner || !binding || !buffer || !regions || !ads || !scratch || !drained()) return;
+    const LBGucBuffers &r = *regions;
+    if (((r.ads | r.log | r.hwconfig | r.ct) & (LB_GPU_PAGE - 1)) || r.ads < firmwareBytes ||
+        uint64_t(r.ads) + ads->totalBytes > r.log || r.log + LB_GUC_LOG_BYTES > r.hwconfig ||
+        r.hwconfig + LB_GUC_HWCONFIG_BYTES > r.ct || r.ct + LB_CT_BYTES > r.end ||
+        r.end > binding->plan.bytes) return;
     const void *firmware = buffer;
     // The whole GSM; that also covers GMD media, the GuC block and VF_CAP_REG.
     const uint64_t need = LB_GGTT_GSM_BAR_OFFSET + LB_GGTT_GSM_BYTES;
@@ -310,13 +313,13 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             input.graphicsVerX100 = graphics.version_x100;
             // LOG_PARAMS, DEBUG, DEVID and ADS; FEATURE and WA stay 0 as in Linux.
             const uint32_t revision = pci->configRead32(kIOPCIConfigRevisionID) & 0xff;
-            out->adsGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + adsOffset);
-            out->logGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + logOffset);
+            out->adsGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + r.ads);
+            out->logGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + r.log);
             // Minimal ADS as before the hwconfig load; the doorbell count is read now.
             if (lb_guc_load_params_minimal(current.device, revision, input.params,
                                            LB_GUC_CTL_MAX_DWORDS) != LBGucLoadOK ||
                 !read32(LB_GUC_DIST_DBS_POPULATED, &out->doorbellsPopulated) ||
-                lb_guc_ads_populate_minimal(ads, buffer + adsOffset, ads->totalBytes,
+                lb_guc_ads_populate_minimal(ads, buffer + r.ads, ads->totalBytes,
                                             out->adsGgtt, out->doorbellsPopulated) != LBGucAdsOK ||
                 lb_guc_ads_param(out->adsGgtt, &input.params[LB_GUC_CTL_ADS]) != LBGucAdsOK ||
                 lb_guc_log_param(out->logGgtt, &input.params[LB_GUC_CTL_LOG_PARAMS]) != LBGucAdsOK ||
@@ -333,10 +336,17 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
             out->stage = LBBringupLoad;
             out->status = lb_guc_load_execute(scratch, &_wake, &callbacks, &out->load, sizeof(out->load));
         }
-        // xe_guc_enable_communication() without IRQ setup: G2H stays polled.
+        // xe_guc_min_load_for_hwconfig(): hwconfig, then communication.
         if (out->stage == LBBringupLoad && out->status == LBGucLoadOK) {
+            out->stage = LBBringupHwconfig;
+            out->hwconfigGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + r.hwconfig);
+            out->status = lb_guc_hwconfig_query(&_wake, &callbacks, out->hwconfigGgtt, LB_GUC_HWCONFIG_BYTES,
+                                                &out->hwconfig, sizeof(out->hwconfig), &out->hwconfigBytes);
+        }
+        // xe_guc_enable_communication() without IRQ setup: G2H stays polled.
+        if (out->stage == LBBringupHwconfig && out->status == LBGucMmioOK) {
             out->stage = LBBringupCt;
-            out->ctGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + ctOffset);
+            out->ctGgtt = static_cast<uint32_t>(binding->plan.ggttGPUAddress + r.ct);
             out->status = lb_guc_ct_enable(&_wake, &callbacks, out->ctGgtt, &out->ct, sizeof(out->ct));
         }
         _gucWindow = false;

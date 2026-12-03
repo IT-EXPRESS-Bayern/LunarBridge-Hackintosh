@@ -59,9 +59,13 @@ logGgtt | 0x3d3`. Nach dem Lauf stehen die drei 32-Byte-Zustandsköpfe (Crash,
 Debug, Capture) als `LBGuCLogState` im Bericht, solange der Puffer in
 Quarantäne gehalten wird.
 
-Läuft der uKernel, folgt wie in `xe_guc_enable_communication()` die
-CT-Registrierung (`lb_guc_mmio.*`), noch unter demselben Wake: ein
-136-KiB-CT-Puffer hinter dem Log (zwei 2-KiB-Deskriptoren, H2G 4 KiB,
+Läuft der uKernel, fragt der Kext wie `xe_guc_hwconfig_init()` zuerst die
+hwconfig-Tabelle ab (Stufe 12): `GET_HWCONFIG` (`0x4100`) mit Adresse und Größe
+null liefert die Größe, ein zweiter Request kopiert sie in einen eigenen
+8-KiB-Bereich hinter dem Log. Die Tabelle steht danach roh als
+`LBGuCHwconfig` im Bericht (Größe `LBGuCHwconfigBytes`). Danach folgt wie in
+`xe_guc_enable_communication()` die CT-Registrierung (`lb_guc_mmio.*`), noch
+unter demselben Wake: ein 136-KiB-CT-Puffer hinter der hwconfig-Tabelle (zwei 2-KiB-Deskriptoren, H2G 4 KiB,
 G2H 128 KiB), sechs `HOST2GUC_SELF_CFG`-KLVs (`0x0903`, `0x0902`, `0x0904` für
 H2G, `0x0906`, `0x0905`, `0x0907` für G2H) und `HOST2GUC_CONTROL_CTB` mit
 `ENABLE`, jeweils als MMIO-HXG-Request wie `xe_guc_mmio_send_recv()`:
@@ -88,13 +92,15 @@ Bindung nie mehr freigegeben (`LBGuCResourcesQuarantined`).
 
 Eigenschaften: `LBGuCBringupStage` (1 Öffnen/Ressource, 2 Preflight,
 3 Identität, 4 Wake, 5 PAT, 6 GGTT, 7 Ladeplan, 8 Laden, 9 Freigabe,
-10 fertig mit CT, 11 CT-Registrierung), `LBGuCBringupStatus`, `LBGuCLoaded`,
+10 fertig mit CT, 11 CT-Registrierung,
+12 hwconfig), `LBGuCBringupStatus`, `LBGuCLoaded`,
 `LBGuCState`, `LBGuCBootrom`, `LBGuCUkernel`, `LBGuCAuth`, `LBGuCFailedStep`, `LBGuCWopcmSize`,
 `LBGGTTPtesWritten`, `LBGGTTOccupiedPTE`, `LBGuCADSAddress`,
 `LBGuCDoorbellsPopulated`, `LBGuCLogAddress`, `LBGuCLogState`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
-`LBGuCScratch15`.
+`LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`
+(1 Größe, 2 Kopie), `LBGuCHwconfigReply`.
 
 Die tatsächlichen GMD-Werte müssen Grafik-IP `2004` und Media-IP `2000` ergeben. Ein **tatsächlich gelesener** Media-GMD-Wert null gilt als fused-off. Ein ausgefallener Media-Read wird niemals als null ausgegeben. Unerwartete IPs und All-ones-MMIO werden abgewiesen.
 

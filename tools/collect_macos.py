@@ -38,6 +38,7 @@ def filtered_registry(nodes):
                    'LBGuCResourcesQuarantined', 'LBGuCADSAddress', 'LBGuCDoorbellsPopulated',
                    'LBGuCLogAddress', 'LBGuCLogState', 'LBGuCCTAddress', 'LBGuCCTEnabled',
                    'LBGuCCTStep', 'LBGuCCTReply', 'LBGuCCTError', 'LBGuCCTHint', 'LBGuCScratch15',
+                   'LBGuCHwconfig', 'LBGuCHwconfigBytes', 'LBGuCHwconfigStep', 'LBGuCHwconfigReply',
                    'LBForceWakeCompleted', 'LBForceWakeStatus', 'LBForceWakeCleanupStatus',
                    'LBForceWakeResourcesRetained', 'LBLunarLakeReadFlushWrites'}
         properties = {key: value.hex() if isinstance(value, bytes) else value

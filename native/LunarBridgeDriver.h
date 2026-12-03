@@ -31,7 +31,7 @@ class LunarBridgePCI : public IOService {
     LBGgttBinding *_gucBinding = nullptr;
     LBGucLoadPlan *_gucPlan = nullptr;
     LBGucBringup _bringup{};
-    uint32_t _gucLogOffset = 0;
+    LBGucBuffers _gucRegions{};
     bool _gucQuarantined = false, _gucEnabled = false, _gucBusy = false;
     void publishSnapshot();
     void publishBringup();

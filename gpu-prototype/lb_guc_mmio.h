@@ -19,7 +19,9 @@ constexpr uint32_t LB_HXG_TYPE_REQUEST = 0, LB_HXG_TYPE_BUSY = 3, LB_HXG_TYPE_RE
 constexpr uint32_t LB_HXG_TYPE_FAILURE = 6, LB_HXG_TYPE_SUCCESS = 7;
 constexpr uint32_t LB_HXG_AUX_MASK = 0x0fffffff;
 constexpr uint32_t LB_GUC_ACTION_SELF_CFG = 0x0508, LB_GUC_ACTION_CONTROL_CTB = 0x4509;
-constexpr uint32_t LB_GUC_CTB_CONTROL_ENABLE = 1;
+constexpr uint32_t LB_GUC_CTB_CONTROL_ENABLE = 1, LB_GUC_ACTION_GET_HWCONFIG = 0x4100;
+// Own reservation for the hwconfig table (xe_guc_hwconfig.c sizes it at run time).
+constexpr uint32_t LB_GUC_HWCONFIG_BYTES = 8192;
 constexpr uint32_t LB_KLV_H2G_CTB_ADDR = 0x0902, LB_KLV_H2G_CTB_DESC = 0x0903, LB_KLV_H2G_CTB_SIZE = 0x0904;
 constexpr uint32_t LB_KLV_G2H_CTB_ADDR = 0x0905, LB_KLV_G2H_CTB_DESC = 0x0906, LB_KLV_G2H_CTB_SIZE = 0x0907;
 // Reply timeouts (µs) and own bound on NO_RESPONSE_RETRY loops.
@@ -32,25 +34,31 @@ constexpr uint32_t LB_CT_BYTES = 2 * LB_CT_DESC_BYTES + LB_CT_H2G_BYTES + LB_CT_
 enum LBGucMmioResult : uint32_t {
     LBGucMmioOK = 0, LBGucMmioBadInput = 1, LBGucMmioNotAwake = 2, LBGucMmioIO = 3,
     LBGucMmioTimeout = 4, LBGucMmioFailure = 5, LBGucMmioProtocol = 6, LBGucMmioRetries = 7,
-    LBGucMmioUnexpectedData = 8
+    LBGucMmioUnexpectedData = 8, LBGucMmioTooLarge = 9
 };
 
-// Steps 1-3 H2G descriptor, buffer, size; 4-6 the same for G2H; 7 CTB enable.
-struct LBGucCtRun {
+// CT: steps 1-3 H2G descriptor, buffer, size; 4-6 the same for G2H; 7 CTB
+// enable; 8 SOFT_SCRATCH(15). hwconfig: step 1 size query, 2 copy.
+struct LBGucMmioRun {
     uint32_t abi, structBytes, result, step;
     uint32_t sends, replyHeader, error, hint;
     uint32_t retries, lost, scratch15, reserved;
 };
-static_assert(sizeof(LBGucCtRun) == 48, "CT run ABI");
+static_assert(sizeof(LBGucMmioRun) == 48, "CT run ABI");
 
 extern "C" {
 LNL_API int lb_guc_mmio_register_allowed(uint32_t offset);
 // One HXG request of 1..4 dwords; *data0 receives the success DATA0.
 LNL_API uint32_t lb_guc_mmio_send(const LBForceWakeState *wake, const LBRegisterIO *io,
                                   const uint32_t *request, uint32_t dwords,
-                                  LBGucCtRun *run, uint32_t *data0);
+                                  LBGucMmioRun *run, uint32_t *data0);
 // Registers both CTBs of a zeroed LB_CT_BYTES buffer at ctGgtt and enables CT;
 // then reads and clears the early SOFT_SCRATCH(15) notification.
+// xe_guc_hwconfig_init(): size query, then copy into the page-aligned GGTT
+// buffer when it fits `capacity`; *bytes is the reported table size.
+LNL_API uint32_t lb_guc_hwconfig_query(const LBForceWakeState *wake, const LBRegisterIO *io,
+                                       uint32_t bufferGgtt, uint32_t capacity,
+                                       LBGucMmioRun *run, uint32_t runBytes, uint32_t *bytes);
 LNL_API uint32_t lb_guc_ct_enable(const LBForceWakeState *wake, const LBRegisterIO *io,
-                                  uint32_t ctGgtt, LBGucCtRun *run, uint32_t runBytes);
+                                  uint32_t ctGgtt, LBGucMmioRun *run, uint32_t runBytes);
 }
