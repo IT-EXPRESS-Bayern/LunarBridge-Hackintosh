@@ -59,7 +59,7 @@ Die Linux-Aufrufreihenfolge allein bestätigt keinen sicheren XNU-Energiepfad.
 | 1 | ein uint64, gewünschte Bytezahl | ein uint64, gerundete Bytezahl | Ein eigener CPU-Puffer pro Verbindung |
 | 2 | keine | BufferInfo, 24 Byte | Größe, Alignment, CPU-shared, GPU-bound=false |
 | 3 | ein uint64, exklusiver Sequenzcursor | TraceBatch, 800 Byte | Maximal 16 Ereignisse; Cursor 0 beginnt beim ältesten |
-| 4 | keine | keine | GPU-Submit gibt ausdrücklich Unsupported zurück |
+| 4 | keine | keine | Führt den Client-Puffer ab Byte 0 als Batch auf der Render-Queue aus (GuC-Opt-in und abgeschlossener Bring-up nötig, sonst Unsupported/NotReady); Ergebnis in `LBUserSubmit*` |
 | 5 | keine | DMAInfo, 32 Byte | Vorbereitete Bytezahl/Seiten/PTEs und Mapperstatus; keine Adressen |
 | 6 | keine | ForceWakeInfo, 80 Byte | IP-/ACK-/Get-/Put-Status und gehaltene Ressourcen; GPU/Metal=false |
 | 7 | keine | ArcInterfaceReport, 576 Byte | Arc-Operationstabelle mit ioctl-Bezug, Unterschieden und fehlenden Qualifikationen; GPU/Metal=0 |
@@ -68,7 +68,7 @@ Die Linux-Aufrufreihenfolge allein bestätigt keinen sicheren XNU-Energiepfad.
 
 Selector 0 bis 6 behalten ihre ABI-1-Formen unverändert; 7 bis 9 sind additiv.
 Beide neuen Selektoren sind reine CPU-Prüfpfade: Selector 4 bleibt der einzige
-Submitpfad und bleibt `kIOReturnUnsupported`. Alle Längen prüft der native
+Submitpfad. Alle Längen prüft der native
 Dispatch über `IOExternalMethodDispatch`; Skalare, variable Strukturlängen und
 asynchrone Referenzen werden abgelehnt. Little-Endian-x86_64-Felder mit festen
 Breiten, keine Pointer in der Nutzlast. Bei Selector 8 muss `owner` null sein:

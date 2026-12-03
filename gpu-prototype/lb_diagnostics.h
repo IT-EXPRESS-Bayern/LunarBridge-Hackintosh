@@ -73,7 +73,9 @@ struct LBTraceRing {
 // Selectors 0 to 6 keep their ABI-1 input/output shapes unchanged. Selectors 7
 // to 9 are additive: they publish the Arc interface table, check one request
 // shape against it, and report what the ported Xe2 modules would program.
-// None of them submits work; LBSubmit stays unsupported.
+// None of them submits work. LBSubmit runs the client buffer as one batch on
+// the render queue of a completed GuC bring-up, else returns Unsupported
+// (no GuC opt-in) or NotReady; results are LBUserSubmit* properties.
 enum LBSelector : uint32_t {
     LBGetSnapshot = 0, LBAllocateBuffer = 1, LBGetBufferInfo = 2,
     LBReadTrace = 3, LBSubmit = 4, LBGetDMAInfo = 5,

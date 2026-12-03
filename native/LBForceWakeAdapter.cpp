@@ -310,6 +310,7 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
                                     LBGucBringup *out) {
     if (!out) return;
     *out = {};
+    _queue = {};
     out->stage = LBBringupOpen;
     if (!pci || !owner || !binding || !buffer || !regions || !ads || !scratch || !drained()) return;
     const LBGucBuffers &r = *regions;
@@ -947,9 +948,16 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
         if (out->ppgttValue == LB_FIRST_PPGTT_VALUE) {
             out->ppgttResult = LBGucMmioOK;
             remapAndResubmit(buffer, r, &context, ringWords, words, out);
+            _queue = {};
             if (out->remapStep == 5)
                 runBatchJob(buffer, r, &context, ringWords, words,
                             static_cast<uint32_t>(r.lrc + layout.pphwspOffset), out);
+            if (out->jobStep == 4)
+                _queue = {context, static_cast<uint32_t>(r.lrc + layout.ringOffset),
+                          static_cast<uint32_t>(r.lrc + layout.imageOffset),
+                          static_cast<uint32_t>(r.lrc + layout.pphwspOffset),
+                          static_cast<uint32_t>(out->lrcGgtt + layout.pphwspOffset),
+                          words[LB_CTX_RING_TAIL], LB_JOB_SEQNO + 1, LB_TLB_INVAL_SEQNO + 1, 1};
             if (out->jobStep == 4 && out->ccsInstance != LB_CCS_NONE) runComputeJob(buffer, r, out);
             return;
         }
@@ -958,4 +966,114 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
         }
         if (!sleepThunk(this, 10)) { out->ppgttResult = LBGucMmioIO; return; }
     }
+}
+
+// LBSubmit: bind the client pages at LB_USER_VA, append one job to the render
+// ring (wrapping at the ring size), move the image tail and send SCHED_CONTEXT,
+// poll the PPHWSP seqno, then unbind and invalidate (xe_vm unbind). Repeated
+// submissions are encoded against the scheduler context as committed at the
+// end of the bring-up and never committed: the codec ledger keeps the
+// register/enable history and cleanup credits, not every doorbell.
+void LBForceWakeAdapter::submitUser(IOPCIDevice *pci, IOService *owner, uint8_t *buffer,
+                                    const LBGucBuffers *regions, const LBDmaSegment *segments,
+                                    uint32_t segmentCount, uint64_t bytes, LBUserSubmit *out) {
+    if (!out) return;
+    *out = {};
+    out->status = LBGucMmioBadInput;
+    if (!pci || !owner || !buffer || !regions || !segments || !_queue.ready || !drained() ||
+        !bytes || bytes > LB_VM_MAX_BUFFER || (bytes & (LB_GPU_PAGE - 1))) return;
+    const LBGucBuffers &r = *regions;
+    uint32_t pages = 0;
+    for (uint32_t i = 0; i < segmentCount; ++i)
+        for (uint64_t at = 0; at < segments[i].bytes; at += LB_GPU_PAGE) {
+            if (pages == LB_PPGTT_MAX_BIND_PAGES ||
+                lb_xe2_page_entry(LBPpgtt4K, segments[i].address + at, LB_PAT_INDEX_WB, 1,
+                                  &_userLeaves[pages]) != LBVmOK) return;
+            ++pages;
+        }
+    if (uint64_t(pages) * LB_GPU_PAGE != bytes) return;
+    out->pages = pages;
+    if (!open(pci, owner, LB_GGTT_GSM_BAR_OFFSET + LB_GGTT_GSM_BYTES)) { out->status = LBGucMmioIO; return; }
+    auto callbacks = io();
+    out->status = lb_forcewake_get(&_wake, &callbacks) == LBWakeOK ? LBGucMmioOK : LBGucMmioNotAwake;
+    _gucWindow = out->status == LBGucMmioOK;
+    auto *tables = reinterpret_cast<uint64_t *>(buffer + r.pdp);
+    const uint64_t tableBytes = uint64_t(LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE;
+    if (_gucWindow) {
+        out->status = lb_ppgtt_bind(&_ppgtt, tables, tableBytes, LB_USER_VA, _userLeaves, pages);
+        if (out->status == LBVmOK) out->step = 1;
+    }
+    auto *ring = reinterpret_cast<uint32_t *>(buffer + _queue.ring);
+    auto *image = reinterpret_cast<uint32_t *>(buffer + _queue.image);
+    uint32_t job[LB_RING_JOB_MAX_DWORDS] = {};
+    if (out->step == 1) {
+        out->seqno = _queue.seqno;
+        const LBRingJob emit{LBLrcRenderClass, _queue.pphwspGgtt, LB_USER_VA, _queue.seqno, 1,
+                             _graphicsRevid, LB_RENDER_RING_BASE};
+        out->status = lb_ring_job_emit(&emit, job, LB_RING_JOB_MAX_DWORDS, &out->dwords);
+    }
+    LBGuCSchedulerPacket packet{};
+    if (out->step == 1 && out->status == LBLrcOK) {
+        // The ring is idle (each call waits for its job), so a wrap only needs
+        // the dwords placed modulo the ring size.
+        const uint32_t ringDwords = static_cast<uint32_t>(LB_LRC_DEFAULT_RING_BYTES / 4);
+        const uint32_t at = _queue.tail / 4;
+        for (uint32_t i = 0; i < out->dwords; ++i) ring[(at + i) % ringDwords] = job[i];
+        out->ringTail = ((at + out->dwords) % ringDwords) * 4;
+        out->status = lb_guc_scheduler_encode(&_queue.context, 1, 1, LBGuCSubmit, nullptr,
+                                              LB_USER_FENCE_BASE | (_queue.seqno & 0xff), &packet);
+    }
+    if (out->step == 1 && out->status == LBGuCSchedulerOK) {
+        _queue.ready = 0;  // set again only once this job completed
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        image[LB_CTX_RING_TAIL] = out->ringTail;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        LBCtMessage reply{};
+        out->status = lb_guc_ct_post(&_wake, &callbacks, buffer + r.ct, LB_CT_BYTES, &packet.message, 0,
+                                     LB_GUC_CT_REPLY_US, &out->submit, sizeof(out->submit), &reply);
+        if (out->status == LBGucMmioOK) out->step = 2;
+    }
+    if (out->step == 2) {
+        const auto *seqno = reinterpret_cast<const uint32_t *>(buffer + _queue.pphwsp + LB_LRC_SEQNO_OFFSET);
+        const uint64_t begin = clockThunk(this);
+        for (;;) {
+            out->observedSeqno = __atomic_load_n(seqno, __ATOMIC_ACQUIRE);
+            out->elapsedUs = static_cast<uint32_t>(clockThunk(this) - begin);
+            if (out->observedSeqno == out->seqno) break;
+            if (out->elapsedUs >= LB_USER_SUBMIT_TIMEOUT_US) { out->status = LBGucMmioTimeout; break; }
+            if (!sleepThunk(this, 10)) { out->status = LBGucMmioIO; break; }
+        }
+        out->startSeqno = __atomic_load_n(reinterpret_cast<const uint32_t *>(
+            buffer + _queue.pphwsp + LB_LRC_START_SEQNO_OFFSET), __ATOMIC_ACQUIRE);
+        if (out->observedSeqno == out->seqno) {
+            out->step = 3;
+            _queue.tail = out->ringTail;
+            ++_queue.seqno;
+            _queue.ready = 1;
+        }
+    }
+    // Unbind whatever was bound; a stale translation would let the GPU reach
+    // pages the client may free, so a failed invalidation pins them.
+    if (out->step >= 1) {
+        const uint32_t ran = out->step;
+        uint32_t result = lb_ppgtt_unbind(&_ppgtt, tables, tableBytes, LB_USER_VA, pages);
+        LBCtMessage message{}, reply{};
+        out->tlbSeqno = _queue.tlbSeqno++;
+        if (result == LBVmOK) result = lb_guc_tlb_inval_full(out->tlbSeqno, &message);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (result == LBGucMmioOK)
+            result = lb_guc_ct_post(&_wake, &callbacks, buffer + r.ct, LB_CT_BYTES, &message,
+                                    LB_GUC_ACTION_TLB_INVALIDATION_DONE, LB_GUC_CT_REPLY_US,
+                                    &out->tlb, sizeof(out->tlb), &reply);
+        if (result == LBGucMmioOK && (reply.count < 2 || reply.data[1] != out->tlbSeqno))
+            result = LBGucMmioUnexpectedData;
+        if (result != LBGucMmioOK) { out->pinned = 1; _queue.ready = 0; }
+        if (ran == 3) { out->status = result; if (result == LBGucMmioOK) out->step = 4; }
+    }
+    _gucWindow = false;
+    if (_wake.owned) {
+        out->releaseStatus = lb_forcewake_put(&_wake, &callbacks);
+        if (out->releaseStatus != LBWakeOK) _queue.ready = 0;
+    }
+    closeMapping(); update();
 }

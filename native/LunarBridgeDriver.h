@@ -33,6 +33,8 @@ class LunarBridgePCI : public IOService {
     LBGucBringup _bringup{};
     LBGucBuffers _gucRegions{};
     bool _gucQuarantined = false, _gucEnabled = false, _gucBusy = false;
+    LBUserSubmit _userSubmit{};
+    uint32_t _userSubmits = 0;
     void publishSnapshot();
     void publishBringup();
     void bringUpGuc(const void *firmware, uint32_t bytes);
@@ -58,6 +60,9 @@ public:
     void releaseBuffer(uint64_t bytes);
     // Copies the image first; the shared buffer may change underneath.
     IOReturn loadGucFirmware(const void *image, uint64_t bytes);
+    // LBSubmit: one client batch on the render queue; *pinned when the GPU
+    // may still reach the client pages, which must then never be released.
+    IOReturn submitUserBatch(LBDMAContext *dma, const void *cpu, uint64_t bytes, bool *pinned);
     IOReturn prepareDMA(LBDMAContext *context, IOBufferMemoryDescriptor *memory,
                         uint32_t owner, uint64_t bytes);
 };
@@ -70,7 +75,7 @@ class LunarBridgeUserClient : public IOUserClient {
     LBDMAContext *_dma = nullptr;
     uint64_t _bytes = 0;
     uint32_t _context = 0, _slot = LBDMAQuarantine::Capacity;
-    bool _admitted = false, _closed = true;
+    bool _admitted = false, _closed = true, _pinned = false;
     static IOReturn invoke(OSObject *target, void *reference, IOExternalMethodArguments *args);
     IOReturn perform(uint32_t selector, IOExternalMethodArguments *args);
     void traceRequest(uint32_t event, IOReturn status, uint64_t selector);

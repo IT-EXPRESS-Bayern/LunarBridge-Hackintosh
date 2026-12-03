@@ -85,7 +85,7 @@ def findings(report):
         add('error', 'FORCEWAKE_TRACE_FAILED', 'Forcewake-Fehler im Treibertrace. Primär- und Cleanupstatus getrennt auswerten; gehaltene Ressourcen beachten.',
             'gpu-prototype/lb_forcewake.h; native/LBForceWakeAdapter.cpp')
     if 27 in ids:
-        add('info', 'GPU_NOT_IMPLEMENTED', 'GPU-Ausführung ist in dieser Version nicht implementiert; Unsupported ist erwartet.',
+        add('info', 'GPU_NOT_IMPLEMENTED', 'LBSubmit ohne GuC-Opt-in (LBEnableGuCLoad): Unsupported ist erwartet. Mit Opt-in läuft der Batch nach erfolgreichem Bring-up; Ergebnis in LBUserSubmit*.',
             'native/LunarBridgeDriver.cpp: LBSubmit')
     if 1 in ids and 7 not in ids:
         add('warning', 'START_NOT_COMPLETED', 'Start wurde erfasst, Bereitschaft fehlt im verfügbaren Trace. Startpfad oder Trace-Verlust prüfen.',

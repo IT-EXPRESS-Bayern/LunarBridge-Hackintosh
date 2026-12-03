@@ -86,7 +86,7 @@ python3 tools/analyze_trace.py diagnostics/diagnostics.json --out FEHLERBERICHT.
 | 22 / 23 / 24 | Puffer angefordert / angelegt / gescheitert | Größe, aktives Budget und IOKit-Status |
 | 25 | CPU-Mapping angefordert | Kein Beweis einer erfolgreichen User-Abbildung; Sammlertest ergänzen |
 | 26 | Methode abgewiesen | Selector, Strukturgröße, ABI und Status |
-| 27 | GPU-Submit nicht implementiert | `Unsupported` ist in dieser Version erwartet |
+| 27 | GPU-Submit ohne GuC-Opt-in | `Unsupported` ist ohne `LBEnableGuCLoad` erwartet; mit Opt-in stehen Ergebnisse in `LBUserSubmit*` |
 | 28 | Treiberreferenz auf Puffer freigegeben | Belegt keine vollständige Freigabe noch gehaltener IOKit-Mappings |
 | 40 / 41 | DMA vorbereitet / gescheitert | Geräte-Mapper, Descriptorstatus, Seitenzahl und Grenzen |
 | 42 / 43 | DMA-Referenzen freigegeben / Freigabefehler | Keine GPU-Ausführung; Fehlerressourcen nicht als frei zählen |

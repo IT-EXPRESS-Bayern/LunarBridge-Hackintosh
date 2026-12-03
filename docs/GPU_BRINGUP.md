@@ -206,6 +206,21 @@ PPGTT (`xe2_xcs_offsets`, Kontext-ID 2, GuC-Klasse Compute, logische Maske
 5 Seqno gesehen, 6 Wert stimmt. `LBComputeJobCompleted` heißt: die
 Compute-Engine führt Arbeit aus dem eigenen Adressraum aus.
 
+Danach bleibt die Render-Queue für Selector 4 (`LBSubmit`) stehen: Kontext,
+Ring-Tail, nächste Seqno und TLB-Seqno liegen im Adapter. Jeder Aufruf bindet
+die DMA-Seiten des Client-Puffers an `0x1_0010_0000` (L0-Slots 256 bis 511,
+höchstens 1 MiB), hängt einen Job in `xe_ring_ops`-Form an den Ring (mit
+Umlauf an der Ringgröße), setzt den Tail im Kontext-Image, schickt
+SCHED_CONTEXT, wartet höchstens 2 s auf die PPHWSP-Seqno, löst die Bindung und
+invalidiert per GuC alle TLBs. Der Batch beginnt bei Byte 0 des Puffers; ohne
+`MI_BATCH_BUFFER_END` im Puffer wird der Aufruf abgewiesen. `LBUserSubmitStep`:
+1 gebunden, 2 eingeplant, 3 Seqno gesehen, 4 entbunden und invalidiert. Jeder
+Fehler nach dem Einplanen sperrt die Queue (hängender Kontext). Scheitert die
+Invalidierung, gibt der Client seine Seiten nie mehr frei
+(`LBUserSubmitPinned`). Wiederholte SCHED_CONTEXT werden gegen den
+Scheduler-Kontext vom Ende des Bring-ups kodiert und nicht ins Ledger
+übernommen; es hält Registrierung, Aktivierung und Aufräumreserve.
+
 Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
 Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
 (Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/
@@ -255,7 +270,11 @@ vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
 `LBBatchJobCompleted`, `LBCCSInstance`, `LBCCSMIMode`, `LBCCSStep`, `LBCCSStatus`,
 `LBCCSSeqno`, `LBCCSValue`, `LBCCSElapsedUs`, `LBCCSContextDescriptor`, `LBCCSExchanges`,
 `LBComputeJobCompleted`, `LBDSSPerGroup`, `LBDSSSteering`, `LBEUWorkarounds`,
-`LBEUWorkaroundsVerified`,
+`LBEUWorkaroundsVerified`, `LBUserSubmitCount`, `LBUserSubmitStep`,
+`LBUserSubmitStatus`, `LBUserSubmitPages`, `LBUserSubmitSeqno`,
+`LBUserSubmitObservedSeqno`, `LBUserSubmitStartSeqno`, `LBUserSubmitElapsedUs`,
+`LBUserSubmitRingTail`, `LBUserSubmitTLBSeqno`, `LBUserSubmitPinned`,
+`LBUserSubmitExchange`, `LBUserSubmitTLBExchange`, `LBUserSubmitCompleted`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`

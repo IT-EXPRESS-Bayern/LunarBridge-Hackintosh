@@ -81,6 +81,21 @@ constexpr uint32_t LB_JOB_VALUE = 0x4c420005, LB_JOB_OFFSET = 0x400, LB_JOB_SEQN
 // seen, 6 value matches.
 constexpr uint32_t LB_CCS_VALUE = 0x4c420006, LB_CCS_OFFSET = 0x500, LB_CCS_CONTEXT_ID = 2;
 constexpr uint32_t LB_CCS_NONE = 0xffffffffu;
+// LBSubmit: a client batch on the render context of a completed bring-up.
+// The client buffer is bound at LB_USER_VA (L0 slots 256..511 of the first
+// table, so at most LB_VM_MAX_BUFFER); its first dword starts the batch. One
+// xe_ring_ops job per call, then unbind and a GuC TLB invalidation before the
+// call returns. Steps: 1 bound, 2 scheduled, 3 seqno seen, 4 unbound and
+// invalidated. pinned: the GPU may still reach the client pages; the caller
+// must never release them.
+constexpr uint64_t LB_USER_VA = LB_FIRST_PPGTT_VA + 0x100000;
+constexpr uint32_t LB_USER_FENCE_BASE = 0x8100, LB_USER_SUBMIT_TIMEOUT_US = 2000000;
+struct LBUserSubmit {
+    uint32_t step, status, pages, seqno;
+    uint32_t observedSeqno, startSeqno, dwords, ringTail;
+    uint32_t elapsedUs, tlbSeqno, pinned, releaseStatus;
+    LBGucCtExchange submit, tlb;
+};
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
     uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
@@ -143,6 +158,14 @@ class LBForceWakeAdapter {
     bool _engineWindow = false, _mocsWindow = false, _euWaWindow = false;
     LBEngineWrite _engineWrites[LB_ENGINE_ENABLE_WRITES]{};
     LBPpgttTree _ppgtt{};
+    // The render queue after a completed bring-up: its scheduler context as
+    // committed then, the LRC offsets in the bring-up buffer, ring tail, next
+    // job and TLB seqno. ready drops on any failed submission (hung).
+    struct RenderQueue {
+        LBGuCSchedulerContext context;
+        uint32_t ring, image, pphwsp, pphwspGgtt, tail, seqno, tlbSeqno, ready;
+    } _queue{};
+    uint64_t _userLeaves[LB_PPGTT_MAX_BIND_PAGES]{};
     void submitFirst(uint8_t *buffer, const LBGucBuffers &r, uint64_t ggttBase, LBGucBringup *out);
     void remapAndResubmit(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
                           uint32_t *ringWords, uint32_t *imageWords, LBGucBringup *out);
@@ -193,6 +216,10 @@ public:
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
                     uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,
                     const LBGucAdsLayout *ads, LBGucLoadPlan *scratch, LBGucBringup *out);
+    // LBSubmit on the bring-up buffer and regions, serialized like bringUpGuc.
+    void submitUser(IOPCIDevice *, IOService *, uint8_t *buffer, const LBGucBuffers *regions,
+                    const LBDmaSegment *segments, uint32_t segmentCount, uint64_t bytes, LBUserSubmit *out);
+    bool queueReady() const { return _queue.ready != 0; }
     bool drained() const { return _pci == nullptr && _map == nullptr && !_opened; }
     const LBForceWakeInfo &info() const { return _info; }
     uint32_t patStatus() const { return _patStatus; }

@@ -326,6 +326,55 @@ IOReturn LunarBridgePCI::loadGucFirmware(const void *image, uint64_t bytes) {
     return _bringup.stage == LBBringupDone ? kIOReturnSuccess : kIOReturnIOError;
 }
 
+IOReturn LunarBridgePCI::submitUserBatch(LBDMAContext *dma, const void *cpu, uint64_t bytes, bool *pinned) {
+    if (!dma || !cpu || !pinned) return kIOReturnBadArgument;
+    IOLockLock(_lock);
+    const bool ready = _gucEnabled && !_stopping && !_gucBusy && _gucImage &&
+                       _bringup.stage == LBBringupDone && _bringup.jobStep == 4;
+    if (ready) _gucBusy = true;
+    IOLockUnlock(_lock);
+    if (!ready) return _gucEnabled ? kIOReturnNotReady : kIOReturnUnsupported;
+    // The batch must end somewhere inside the buffer; the GPU reads it through
+    // the PPGTT, so the client may still change it until the job runs.
+    bool ends = false;
+    const auto *words = static_cast<const uint32_t *>(cpu);
+    for (uint64_t i = 0; !ends && i < bytes / 4; ++i) ends = words[i] == LB_MI_BATCH_BUFFER_END;
+    IOReturn status = kIOReturnBadArgument;
+    if (ends && dma->ready() && dma->bytes() == bytes) {
+        auto pci = OSDynamicCast(IOPCIDevice, getProvider());
+        IOLockLock(_hardwareLock);
+        if (pci && _forcewake.drained() && _forcewake.queueReady())
+            _forcewake.submitUser(pci, this, static_cast<uint8_t *>(_gucImage->getBytesNoCopy()), &_gucRegions,
+                                  dma->segmentData(), dma->segments(), bytes, &_userSubmit);
+        else
+            _userSubmit = {};
+        IOLockUnlock(_hardwareLock);
+        ++_userSubmits;
+        *pinned = _userSubmit.pinned != 0;
+        status = _userSubmit.step == 4 ? kIOReturnSuccess
+               : _userSubmit.status == LBGucMmioTimeout ? kIOReturnTimeout
+               : _userSubmit.step ? kIOReturnIOError : kIOReturnNotReady;
+        setProperty("LBUserSubmitCount", _userSubmits, 32);
+        setProperty("LBUserSubmitStep", _userSubmit.step, 32);
+        setProperty("LBUserSubmitStatus", _userSubmit.status, 32);
+        setProperty("LBUserSubmitPages", _userSubmit.pages, 32);
+        setProperty("LBUserSubmitSeqno", _userSubmit.seqno, 32);
+        setProperty("LBUserSubmitObservedSeqno", _userSubmit.observedSeqno, 32);
+        setProperty("LBUserSubmitStartSeqno", _userSubmit.startSeqno, 32);
+        setProperty("LBUserSubmitElapsedUs", _userSubmit.elapsedUs, 32);
+        setProperty("LBUserSubmitRingTail", _userSubmit.ringTail, 32);
+        setProperty("LBUserSubmitTLBSeqno", _userSubmit.tlbSeqno, 32);
+        setProperty("LBUserSubmitPinned", _userSubmit.pinned != 0);
+        setProperty("LBUserSubmitExchange", &_userSubmit.submit, sizeof(_userSubmit.submit));
+        setProperty("LBUserSubmitTLBExchange", &_userSubmit.tlb, sizeof(_userSubmit.tlb));
+        setProperty("LBUserSubmitCompleted", status == kIOReturnSuccess);
+    }
+    IOLockLock(_lock);
+    _gucBusy = false;
+    IOLockUnlock(_lock);
+    return status;
+}
+
 void LunarBridgePCI::publishBringup() {
     setProperty("LBGuCBringupStage", _bringup.stage, 32);
     setProperty("LBGuCBringupStatus", _bringup.status, 32);
@@ -800,9 +849,14 @@ IOReturn LunarBridgeUserClient::perform(uint32_t selector, IOExternalMethodArgum
                           report.patWriteCount, report.lrcRenderTotalBytes);
             return kIOReturnSuccess;
         }
-        case LBSubmit:
-            _owner->trace(LBSubmitUnsupported, kIOReturnUnsupported, _context);
-            return kIOReturnUnsupported;
+        case LBSubmit: {
+            if (!_buffer) return kIOReturnNotReady;
+            bool pinned = false;
+            const IOReturn status = _owner->submitUserBatch(_dma, _buffer->getBytesNoCopy(), _bytes, &pinned);
+            _pinned |= pinned;
+            if (status == kIOReturnUnsupported) _owner->trace(LBSubmitUnsupported, status, _context);
+            return status;
+        }
         default: return kIOReturnBadArgument;
     }
 }
@@ -835,6 +889,9 @@ IOReturn LunarBridgeUserClient::clientClose() {
 IOReturn LunarBridgeUserClient::clientDied() { return clientClose(); }
 
 void LunarBridgeUserClient::releaseResources() {
+    // A GPU translation may survive a failed invalidation: keep the pages,
+    // their DMA mapping and the admission forever.
+    if (_pinned) return;
     if (_buffer) {
         const bool wasPrepared = _dma->ready();
         const IOReturn dmaStatus = _dma->reset();
