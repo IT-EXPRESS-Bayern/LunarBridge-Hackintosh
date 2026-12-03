@@ -167,6 +167,11 @@ constexpr uint32_t LB_RING_PSMI_CTL = 0x50;
 constexpr uint32_t LB_RING_MI_MODE_REG = 0x9c, LB_RING_HWS_PGA = 0x80, LB_RING_HWSTAM = 0x98;
 constexpr uint32_t LB_RING_MODE = 0x29c, LB_RING_CMD_CCTL = 0xc4, LB_CSFE_CHICKEN1 = 0xd4;
 constexpr uint32_t LB_XE2_MOCS_UC_INDEX = 3;
+// CCS engines get the same seven writes at their own base (every rule above
+// carries ENGINE_BASE without an engine class on 20.04); the first enabled
+// compute engine also sets RCU_MODE CCS_ENABLE (masked) before them. With one
+// CCS, xe_gt_ccs_mode_enabled() is false: no CCS_MODE and no fixed-slice mode.
+constexpr uint32_t LB_RCU_MODE = 0x14800, LB_RCU_MODE_CCS_ENABLE = 1u << 0;
 struct LBEngineWrite { uint32_t offset, value; };
 // set_offsets() over xe2_rcs_offsets / xe2_xcs_offsets: the LRI skeleton of
 // an engine context image, ending in MI_BATCH_BUFFER_END | 1. The render

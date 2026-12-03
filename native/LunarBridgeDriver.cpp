@@ -220,6 +220,7 @@ void LunarBridgePCI::freeGucResources() {
 void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _bringup = {};
     _bringup.stage = LBBringupOpen;
+    _bringup.ccsInstance = LB_CCS_NONE;
     auto pci = OSDynamicCast(IOPCIDevice, getProvider());
     // One buffer: the image, the minimal ADS sized by the CSS private data, the
     // zeroed GuC log, hwconfig table and CT buffer, each page-aligned.
@@ -237,14 +238,17 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     const uint64_t adsOffset = (uint64_t(bytes) + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
     const uint32_t adsBytes = full.totalBytes > ads.totalBytes ? full.totalBytes : ads.totalBytes;
     const uint64_t logOffset = (adsOffset + adsBytes + LB_GPU_PAGE - 1) & ~(LB_GPU_PAGE - 1);
-    LBLrcLayout lrc{};
-    if (lb_lrc_layout(LBLrcRenderClass, LB_LRC_DEFAULT_RING_BYTES, 0, &lrc, sizeof(lrc)) != LBLrcOK) {
+    LBLrcLayout lrc{}, ccs{};
+    if (lb_lrc_layout(LBLrcRenderClass, LB_LRC_DEFAULT_RING_BYTES, 0, &lrc, sizeof(lrc)) != LBLrcOK ||
+        lb_lrc_layout(LBLrcComputeClass, LB_LRC_DEFAULT_RING_BYTES, 0, &ccs, sizeof(ccs)) != LBLrcOK) {
         _bringup.stage = LBBringupLoadPlan; _bringup.status = kIOReturnBadArgument; return;
     }
     // Then one render LRC, the RCS0 status page, the PPGTT tables, the target
-    // the page the PPGTT address is moved to and the batch page.
+    // the page the PPGTT address is moved to, the batch page, then one compute
+    // LRC and the CCS status page.
     const uint64_t lrcOffset = logOffset + LB_GUC_LOG_BYTES + LB_GUC_HWCONFIG_BYTES + LB_CT_BYTES;
-    const uint64_t rounded = lrcOffset + lrc.totalBytes + (4 + LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE;
+    const uint64_t rounded = lrcOffset + lrc.totalBytes + (4 + LB_FIRST_PPGTT_TABLES) * LB_GPU_PAGE +
+                            ccs.totalBytes + LB_GPU_PAGE;
     if (!pci || _gucImage || rounded > LB_VM_MAX_BUFFER) { _bringup.status = kIOReturnBadArgument; return; }
     _gucRegions.ads = static_cast<uint32_t>(adsOffset);
     _gucRegions.log = static_cast<uint32_t>(logOffset);
@@ -256,6 +260,8 @@ void LunarBridgePCI::bringUpGuc(const void *firmware, uint32_t bytes) {
     _gucRegions.target = _gucRegions.pdp + LB_FIRST_PPGTT_TABLES * LB_GPU_PAGE;
     _gucRegions.remap = _gucRegions.target + LB_GPU_PAGE;
     _gucRegions.batch = _gucRegions.remap + LB_GPU_PAGE;
+    _gucRegions.ccsLrc = _gucRegions.batch + LB_GPU_PAGE;
+    _gucRegions.ccsHwsp = static_cast<uint32_t>(_gucRegions.ccsLrc + ccs.totalBytes);
     _gucRegions.end = static_cast<uint32_t>(rounded);
     _gucImage = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, rounded, LB_GPU_PAGE);
     _gucBinding = static_cast<LBGgttBinding *>(IOMalloc(sizeof(LBGgttBinding)));
@@ -412,6 +418,16 @@ void LunarBridgePCI::publishBringup() {
     setProperty("LBJobElapsedUs", _bringup.jobElapsedUs, 32);
     setProperty("LBJobExchange", &_bringup.jobExchange, sizeof(_bringup.jobExchange));
     setProperty("LBBatchJobCompleted", st == LBBringupDone && _bringup.jobStep == 4);
+    setProperty("LBCCSInstance", _bringup.ccsInstance, 32);
+    setProperty("LBCCSMIMode", _bringup.ccsMiMode, 32);
+    setProperty("LBCCSStep", _bringup.ccsStep, 32);
+    setProperty("LBCCSStatus", _bringup.ccsStatus, 32);
+    setProperty("LBCCSSeqno", _bringup.ccsSeqno, 32);
+    setProperty("LBCCSValue", _bringup.ccsValue, 32);
+    setProperty("LBCCSElapsedUs", _bringup.ccsElapsedUs, 32);
+    setProperty("LBCCSContextDescriptor", _bringup.ccsDescriptor, 64);
+    setProperty("LBCCSExchanges", _bringup.ccsExchange, sizeof(_bringup.ccsExchange));
+    setProperty("LBComputeJobCompleted", st == LBBringupDone && _bringup.ccsStep == 6);
     setProperty("LBGuCCTExchange", &_bringup.exchange, sizeof(_bringup.exchange));
     setProperty("LBGuCHwconfigStep", _bringup.hwconfig.step, 32);
     setProperty("LBGuCHwconfigReply", _bringup.hwconfig.replyHeader, 32);

@@ -41,12 +41,13 @@ enum LBBringupStage : uint32_t {
 // (page 0 is the level-4 root); target: the page the first commands write,
 // reached through the GGTT and, at LB_FIRST_PPGTT_VA, through the PPGTT.
 // remap: the page LB_FIRST_PPGTT_VA is moved to before the second submission;
-// batch: the batch buffer of the third. tableDma, targetDma, remapDma and
+// batch: the batch buffer of the third; ccsLrc and ccsHwsp: the compute
+// context and the CCS engine status page. tableDma, targetDma, remapDma and
 // batchDma are the DMA addresses of those pages.
 constexpr uint32_t LB_FIRST_PPGTT_TABLES = LB_PPGTT_MIN_TABLES;
 constexpr uint64_t LB_FIRST_PPGTT_VA = 0x100000000ull;
 struct LBGucBuffers {
-    uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, remap, batch, end, reserved;
+    uint32_t ads, log, hwconfig, ct, lrc, hwsp, pdp, target, remap, batch, ccsLrc, ccsHwsp, end, reserved;
     uint64_t tableDma[LB_FIRST_PPGTT_TABLES], targetDma, remapDma, batchDma;
 };
 constexpr uint32_t LB_FIRST_SUBMIT_VALUE = 0x4c420001;  // 'LB', 1
@@ -74,6 +75,12 @@ constexpr uint32_t LB_REMAP_MARKER_OFFSET = 4, LB_TLB_INVAL_SEQNO = 1;
 // and start seqno match.
 constexpr uint64_t LB_JOB_BATCH_VA = LB_FIRST_PPGTT_VA + 0x1000;
 constexpr uint32_t LB_JOB_VALUE = 0x4c420005, LB_JOB_OFFSET = 0x400, LB_JOB_SEQNO = 1;
+// Then the first fused-in CCS runs the batch page, rewritten to store
+// LB_CCS_VALUE at LB_FIRST_PPGTT_VA + LB_CCS_OFFSET, from its own context.
+// CCS steps: 1 context built, 2 registered, 3 enabled, 4 scheduled, 5 seqno
+// seen, 6 value matches.
+constexpr uint32_t LB_CCS_VALUE = 0x4c420006, LB_CCS_OFFSET = 0x500, LB_CCS_CONTEXT_ID = 2;
+constexpr uint32_t LB_CCS_NONE = 0xffffffffu;
 struct LBGucBringup {
     uint32_t stage, status, wopcmSize, wopcmOffset;
     uint32_t adsGgtt, doorbellsPopulated, logGgtt, ctGgtt;
@@ -110,6 +117,12 @@ struct LBGucBringup {
     uint32_t jobStep, jobStatus, jobSeqno, jobStartSeqno;
     uint32_t jobValue, jobDwords, jobElapsedUs, graphicsRevid;
     LBGucCtExchange jobExchange;
+    // Compute engine: instance (LB_CCS_NONE if none), MI_MODE readback, step,
+    // status, PPHWSP seqno, value, elapsed time, descriptor, CT exchanges.
+    uint32_t ccsInstance, ccsMiMode, ccsStep, ccsStatus;
+    uint32_t ccsSeqno, ccsValue, ccsElapsedUs, ccsReserved;
+    uint64_t ccsDescriptor;
+    LBGucCtExchange ccsExchange[3];
 };
 
 class LBForceWakeAdapter {
@@ -131,7 +144,9 @@ class LBForceWakeAdapter {
                           uint32_t *ringWords, uint32_t *imageWords, LBGucBringup *out);
     void runBatchJob(uint8_t *buffer, const LBGucBuffers &r, LBGuCSchedulerContext *context,
                      uint32_t *ringWords, uint32_t *imageWords, uint32_t pphwsp, LBGucBringup *out);
+    void runComputeJob(uint8_t *buffer, const LBGucBuffers &r, LBGucBringup *out);
     uint32_t _graphicsRevid = 0;
+    uint32_t _engineBase = LB_RENDER_RING_BASE;
     LBGtTopology _topology{};
     uint32_t _topologyStatus = 1;
     void readTopology();
@@ -168,7 +183,7 @@ public:
     // MI_STORE_DATA_IMM and poll its result, then one store through a PPGTT
     // tree built for that context, a rebind with GuC TLB invalidation and a
     // second submission through the moved address, then one batch-buffer job
-    // as xe_ring_ops emits it; release.
+    // as xe_ring_ops emits it, and the same on the first CCS; release.
     // Binding and plan scratch live on the heap.
     void bringUpGuc(IOPCIDevice *, IOService *, const LBGgttBinding *binding,
                     uint8_t *buffer, uint32_t firmwareBytes, const LBGucBuffers *regions,

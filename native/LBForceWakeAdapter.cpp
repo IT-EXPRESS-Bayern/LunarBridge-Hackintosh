@@ -63,7 +63,7 @@ bool LBForceWakeAdapter::read32(uint32_t offset, uint32_t *value) {
          (offset >= LB_MOCS_GLOBAL0 && offset < LB_MOCS_GLOBAL0 + 4 * LB_MOCS_ENTRIES));
     const bool pat = mocs || (_patWindow && (offset == LB_PAT_STEER_SEMAPHORE || LBPatOffset(offset)));
     const bool topo = (_topoWindow && lb_gt_topology_register_allowed(offset)) ||
-                      (_engineWindow && offset == LB_RENDER_RING_BASE + LB_RING_MI_MODE_REG);
+                      (_engineWindow && offset == _engineBase + LB_RING_MI_MODE_REG);
     const bool guc = _gucWindow &&
         (lb_guc_load_register_allowed(offset) || lb_guc_mmio_register_allowed(offset) ||
          offset == LB_GGTT_VF_CAP_REG || offset == LB_GT_GDRST ||
@@ -104,6 +104,8 @@ bool LBForceWakeAdapter::write32(uint32_t offset, uint32_t value) {
     bool engine = false;
     for (const auto &w : _engineWrites)
         engine |= _engineWindow && w.offset == offset && w.value == value;
+    engine |= _engineWindow && _engineBase != LB_RENDER_RING_BASE && offset == LB_RCU_MODE &&
+              value == ((LB_RCU_MODE_CCS_ENABLE << 16) | LB_RCU_MODE_CCS_ENABLE);
     if ((!wake && !pat && !mocs && !guc && !engine) || !guard(offset)) return false;
     return LBAdapterWrite32(_base, offset, value);
 }
@@ -308,8 +310,9 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
         r.hwconfig + LB_GUC_HWCONFIG_BYTES > r.ct || r.ct + LB_CT_BYTES > r.lrc ||
         ((r.lrc | r.hwsp | r.pdp | r.target) & (LB_GPU_PAGE - 1)) || r.hwsp < r.lrc ||
         r.pdp < r.hwsp + LB_GPU_PAGE || r.target < r.pdp + LB_FIRST_PPGTT_TABLES * LB_GPU_PAGE ||
-        ((r.remap | r.batch) & (LB_GPU_PAGE - 1)) || r.remap < r.target + LB_GPU_PAGE ||
-        r.batch < r.remap + LB_GPU_PAGE || r.batch + LB_GPU_PAGE > r.end ||
+        ((r.remap | r.batch | r.ccsLrc | r.ccsHwsp) & (LB_GPU_PAGE - 1)) || r.remap < r.target + LB_GPU_PAGE ||
+        r.batch < r.remap + LB_GPU_PAGE || r.ccsLrc < r.batch + LB_GPU_PAGE || r.ccsHwsp < r.ccsLrc ||
+        r.ccsHwsp + LB_GPU_PAGE > r.end ||
         r.end > binding->plan.bytes) return;
     for (uint32_t i = 0; i < LB_FIRST_PPGTT_TABLES + 3; ++i) {
         const uint64_t dma = i < LB_FIRST_PPGTT_TABLES ? r.tableDma[i]
@@ -426,7 +429,8 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
         if (out->stage == LBBringupReset && out->status == LBGucMmioOK) {
             out->stage = LBBringupEngine;
             const uint32_t hwsp = static_cast<uint32_t>(binding->plan.ggttGPUAddress + r.hwsp);
-            out->status = lb_engine_enable_writes(LB_RENDER_RING_BASE, hwsp, _engineWrites);
+            _engineBase = LB_RENDER_RING_BASE;
+            out->status = lb_engine_enable_writes(_engineBase, hwsp, _engineWrites);
             _engineWindow = out->status == LBLrcOK;
             for (const auto &w : _engineWrites)
                 if (out->status == LBLrcOK && !write32(w.offset, w.value)) out->status = LBGucMmioIO;
@@ -434,6 +438,24 @@ void LBForceWakeAdapter::bringUpGuc(IOPCIDevice *pci, IOService *owner, const LB
                 !read32(LB_RENDER_RING_BASE + LB_RING_MI_MODE_REG, &out->engineMiMode))
                 out->status = LBGucMmioIO;
             _engineWindow = false;
+            // The first fused-in CCS: RCU_MODE CCS_ENABLE, then the same writes.
+            out->ccsInstance = LB_CCS_NONE;
+            for (uint32_t i = 0; i < 4 && out->ccsInstance == LB_CCS_NONE; ++i)
+                if (_topologyStatus == 0 && (_topology.ccsMask >> i) & 1) out->ccsInstance = i;
+            if (out->status == LBLrcOK && out->ccsInstance != LB_CCS_NONE) {
+                _engineBase = LB_COMPUTE_RING_BASE[out->ccsInstance];
+                const uint32_t ccsHwsp = static_cast<uint32_t>(binding->plan.ggttGPUAddress + r.ccsHwsp);
+                out->status = lb_engine_enable_writes(_engineBase, ccsHwsp, _engineWrites);
+                _engineWindow = out->status == LBLrcOK;
+                if (out->status == LBLrcOK &&
+                    !write32(LB_RCU_MODE, (LB_RCU_MODE_CCS_ENABLE << 16) | LB_RCU_MODE_CCS_ENABLE))
+                    out->status = LBGucMmioIO;
+                for (const auto &w : _engineWrites)
+                    if (out->status == LBLrcOK && !write32(w.offset, w.value)) out->status = LBGucMmioIO;
+                if (out->status == LBLrcOK && !read32(_engineBase + LB_RING_MI_MODE_REG, &out->ccsMiMode))
+                    out->status = LBGucMmioIO;
+                _engineWindow = false;
+            }
         }
         if (out->stage == LBBringupEngine && out->status == LBLrcOK) {
             out->stage = LBBringupFullAds;
@@ -588,6 +610,95 @@ void LBForceWakeAdapter::remapAndResubmit(uint8_t *buffer, const LBGucBuffers &r
         return;
     }
     out->remapStep = 5;
+}
+
+// A second exec queue on the same VM: one CCS context (xe2_xcs_offsets at the
+// fused-in CCS base, GuC class compute, logical mask 1) registered, enabled
+// and scheduled with one compute-class job that runs the rewritten batch page.
+void LBForceWakeAdapter::runComputeJob(uint8_t *buffer, const LBGucBuffers &r, LBGucBringup *out) {
+    auto callbacks = io();
+    const uint32_t base = LB_COMPUTE_RING_BASE[out->ccsInstance];
+    const uint32_t lrcGgtt = out->lrcGgtt + (r.ccsLrc - r.lrc);
+    LBLrcLayout layout{};
+    LBLrcImage image{};
+    out->ccsStatus = lb_lrc_layout(LBLrcComputeClass, LB_LRC_DEFAULT_RING_BYTES, 0, &layout, sizeof(layout));
+    if (out->ccsStatus == LBLrcOK && uint64_t(r.ccsLrc) + layout.totalBytes > r.ccsHwsp) out->ccsStatus = LBLrcRange;
+    if (out->ccsStatus == LBLrcOK)
+        out->ccsStatus = lb_lrc_build(&layout, lrcGgtt, r.tableDma[0], 1, 0, &image, sizeof(image));
+    if (out->ccsStatus != LBLrcOK) return;
+    uint32_t ring[LB_LRC_MAX_PROLOGUE + LB_RING_JOB_MAX_DWORDS] = {}, dwords = 0, jobDwords = 0;
+    for (uint32_t i = 0; i < image.prologueDwords; ++i) ring[dwords++] = image.prologue[i];
+    const LBRingJob job{LBLrcComputeClass, static_cast<uint32_t>(lrcGgtt + layout.pphwspOffset),
+                        LB_JOB_BATCH_VA, LB_JOB_SEQNO, 1, _graphicsRevid, base};
+    out->ccsStatus = lb_ring_job_emit(&job, ring + dwords, LB_RING_JOB_MAX_DWORDS, &jobDwords);
+    dwords += jobDwords;
+    if (out->ccsStatus == LBLrcOK)
+        out->ccsStatus = lb_lrc_build(&layout, lrcGgtt, r.tableDma[0], 1, dwords * 4, &image, sizeof(image));
+    auto *words = reinterpret_cast<uint32_t *>(buffer + r.ccsLrc + layout.imageOffset);
+    const uint32_t capacity = static_cast<uint32_t>(layout.imageBytes / 4);
+    uint32_t skeleton = 0;
+    if (out->ccsStatus == LBLrcOK) {
+        for (uint64_t i = 0; i < layout.totalBytes; ++i) buffer[r.ccsLrc + i] = 0;
+        out->ccsStatus = lb_lrc_skeleton(LBLrcComputeClass, base, words, capacity, &skeleton);
+    }
+    if (out->ccsStatus == LBLrcOK) out->ccsStatus = lb_lrc_apply(&image, words, capacity);
+    if (out->ccsStatus != LBLrcOK) return;
+    auto *ringWords = reinterpret_cast<uint32_t *>(buffer + r.ccsLrc + layout.ringOffset);
+    for (uint32_t i = 0; i < dwords; ++i) ringWords[i] = ring[i];
+    // The batch page now stores LB_CCS_VALUE; the render job has completed.
+    auto *batch = reinterpret_cast<uint32_t *>(buffer + r.batch);
+    out->ccsStatus = lb_mi_store_dword_ppgtt(LB_FIRST_PPGTT_VA + LB_CCS_OFFSET, LB_CCS_VALUE, batch);
+    if (out->ccsStatus != LBLrcOK) return;
+    out->ccsDescriptor = image.descriptor;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    out->ccsStep = 1;
+
+    LBGuCSchedulerContext context{};
+    LBGuCSchedulerPacket packet{};
+    LBCtMessage reply{};
+    uint8_t *ct = buffer + r.ct;
+    const LBGuCSchedulerRegistration registration{image.descriptor, LBLrcComputeClass, 1, {0, 0}};
+    const uint32_t fences[3] = {0x8007, 0x8008, 0x8009};
+    const uint32_t ops[3] = {LBGuCRegister, LBGuCEnable, LBGuCSubmit};
+    const uint32_t awaits[3] = {0, 0x1002, 0};
+    out->schedulerStatus = lb_guc_scheduler_init(&context, 1, LB_CCS_CONTEXT_ID, 1);
+    for (uint32_t k = 0; k < 3; ++k) {
+        if (out->schedulerStatus == LBGuCSchedulerOK)
+            out->schedulerStatus = lb_guc_scheduler_encode(&context, 1, 1, ops[k], k ? nullptr : &registration,
+                                                           fences[k], &packet);
+        out->ccsStatus = out->schedulerStatus == LBGuCSchedulerOK
+            ? lb_guc_ct_post(&_wake, &callbacks, ct, LB_CT_BYTES, &packet.message, awaits[k], LB_GUC_CT_REPLY_US,
+                             &out->ccsExchange[k], sizeof(out->ccsExchange[k]), &reply)
+            : static_cast<uint32_t>(LBGucMmioProtocol);
+        if (out->ccsStatus == LBGucMmioOK)
+            out->schedulerStatus = lb_guc_scheduler_commit(&context, 1, 1, &packet);
+        if (out->ccsStatus == LBGucMmioOK && out->schedulerStatus == LBGuCSchedulerOK && ops[k] == LBGuCEnable) {
+            LBGuCSchedulerObservation event{};
+            out->schedulerStatus = lb_guc_scheduler_receive(&context, 1, 1, &reply, &event);
+            if (out->schedulerStatus == LBGuCSchedulerOK && context.phase != LBGuCEnabledEventObserved)
+                out->schedulerStatus = LBGuCSchedulerState;
+        }
+        if (out->ccsStatus != LBGucMmioOK || out->schedulerStatus != LBGuCSchedulerOK) {
+            if (out->ccsStatus == LBGucMmioOK) out->ccsStatus = LBGucMmioProtocol;
+            return;
+        }
+        out->ccsStep = 2 + k;  // 2 registered, 3 enabled, 4 scheduled
+    }
+
+    const auto *seqno = reinterpret_cast<const uint32_t *>(buffer + r.ccsLrc + layout.pphwspOffset + LB_LRC_SEQNO_OFFSET);
+    const uint64_t begin = clockThunk(this);
+    for (;;) {
+        out->ccsSeqno = __atomic_load_n(seqno, __ATOMIC_ACQUIRE);
+        out->ccsElapsedUs = static_cast<uint32_t>(clockThunk(this) - begin);
+        if (out->ccsSeqno == LB_JOB_SEQNO) break;
+        if (out->ccsElapsedUs >= LB_FIRST_SUBMIT_TIMEOUT_US) { out->ccsStatus = LBGucMmioTimeout; return; }
+        if (!sleepThunk(this, 10)) { out->ccsStatus = LBGucMmioIO; return; }
+    }
+    out->ccsStep = 5;
+    out->ccsValue = __atomic_load_n(reinterpret_cast<const uint32_t *>(buffer + r.remap + LB_CCS_OFFSET),
+                                    __ATOMIC_ACQUIRE);
+    if (out->ccsValue != LB_CCS_VALUE) { out->ccsStatus = LBGucMmioUnexpectedData; return; }
+    out->ccsStep = 6;
 }
 
 // The third submission in the form every later job takes: a batch buffer in
@@ -806,6 +917,7 @@ void LBForceWakeAdapter::submitFirst(uint8_t *buffer, const LBGucBuffers &r, uin
             if (out->remapStep == 5)
                 runBatchJob(buffer, r, &context, ringWords, words,
                             static_cast<uint32_t>(r.lrc + layout.pphwspOffset), out);
+            if (out->jobStep == 4 && out->ccsInstance != LB_CCS_NONE) runComputeJob(buffer, r, out);
             return;
         }
         if (static_cast<uint32_t>(clockThunk(this) - begin) >= LB_FIRST_SUBMIT_TIMEOUT_US) {

@@ -183,6 +183,19 @@ der Linux-Fence. `LBJobStep`: 1 gebunden, 2 eingereicht, 3 Seqno gesehen,
 4 Batch-Wert und Start-Seqno stimmen. `LBBatchJobCompleted` heißt: ein
 Batch-Puffer aus dem eigenen Adressraum ist vollständig gelaufen.
 
+Die erste per Fuse vorhandene Compute-Engine (CCS) wird vor dem Reload wie
+RCS0 eingeschaltet: zuerst `RCU_MODE` `CCS_ENABLE` (maskiert, wie
+`xe_hw_engine_enable_ring()`), dann dieselben sieben Schreibzugriffe an ihrer
+eigenen Basis (alle Regeln für 20.04 tragen `ENGINE_BASE` ohne Engine-Klasse).
+Mit nur einer CCS ist `xe_gt_ccs_mode_enabled()` falsch: kein `CCS_MODE`.
+Nach dem Render-Job baut der Treiber einen zweiten Kontext auf derselben
+PPGTT (`xe2_xcs_offsets`, Kontext-ID 2, GuC-Klasse Compute, logische Maske
+1), registriert, aktiviert und plant ihn und lässt die Batch-Seite, jetzt mit
+`0x4c420006` an `0x1_0000_0500`, als Compute-Job laufen.
+`LBCCSStep`: 1 Kontext gebaut, 2 registriert, 3 aktiviert, 4 eingeplant,
+5 Seqno gesehen, 6 Wert stimmt. `LBComputeJobCompleted` heißt: die
+Compute-Engine führt Arbeit aus dem eigenen Adressraum aus.
+
 Workarounds aus `xe_wa.c` für Grafik 20.04 nach A0: die beiden
 Command-Streamer-Workarounds laufen mit der RCS0-Vorbereitung
 (Wa_16023105232 `RING_PSMI_CTL` RC_SEMA_IDLE_MSG_DISABLE, Wa_18032095049/
@@ -229,7 +242,9 @@ vorbereiten (zwischen 14 und 15), 20 Kontext bauen, 21 Registrieren,
 `LBRemapElapsedUs`, `LBTLBInvalSeqno`, `LBTLBInvalExchange`, `LBResubmitExchange`,
 `LBTLBInvalidationVerified`, `LBGraphicsRevid`, `LBJobStep`, `LBJobStatus`, `LBJobSeqno`,
 `LBJobStartSeqno`, `LBJobValue`, `LBJobDwords`, `LBJobElapsedUs`, `LBJobExchange`,
-`LBBatchJobCompleted`,
+`LBBatchJobCompleted`, `LBCCSInstance`, `LBCCSMIMode`, `LBCCSStep`, `LBCCSStatus`,
+`LBCCSSeqno`, `LBCCSValue`, `LBCCSElapsedUs`, `LBCCSContextDescriptor`, `LBCCSExchanges`,
+`LBComputeJobCompleted`,
 `LBGuCCTAddress`, `LBGuCCTEnabled`, `LBGuCCTStep` (1-3 H2G, 4-6 G2H,
 7 Enable, 8 Scratch), `LBGuCCTReply`, `LBGuCCTError`, `LBGuCCTHint`,
 `LBGuCScratch15`, `LBGuCHwconfig`, `LBGuCHwconfigBytes`, `LBGuCHwconfigStep`
