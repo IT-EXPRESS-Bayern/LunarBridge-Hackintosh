@@ -232,13 +232,21 @@ Statuswert exakt wie `guc_load_done()`; `lb_guc_load_evaluate` nimmt die
 Beobachtungen eines Ausführers (Lesewerte, DMA-Status, letzter Status, jeweils
 mit Dauer) und nennt den ersten fehlgeschlagenen Schritt.
 
+`lb_guc_load_execute` arbeitet den Plan über `LBRegisterIO` ab und nutzt
+dieselbe Bewertung wie die Auswertung. Er verweigert ohne gehaltenen
+Forcewake-Lease (`NotAwake`), lehnt jeden Schritt außerhalb der
+GuC-Laderegister vor dem ersten Zugriff ab (`Policy`), wertet `0xFFFFFFFF`
+als verlorenes Gerät (`IO`), begrenzt jeden Poll auf Timeout/1 ms + 2 Runden,
+erkennt eine rückwärts laufende Uhr (`Clock`) und schreibt nach einem
+DMA-Timeout trotzdem noch das Löschen von `UOS_MOVE`, wie `uc_fw_xfer`.
+
 ## Verifikation
 
 | Nachweis | Umfang |
 | --- | --- |
 | `tests/test_arc_port.py` | 31 Tests: **jeder** erwartete Wert wird aus den gepinnten Intel-Quellen geparst und gegen das kompilierte Modul geprüft — alle 32 Tabellenwerte, alle 32 Registeroffsets, die Cache-Indizes, Layout, Dword-Offsets, Steuerworte, Deskriptor, PDE und Ringinstruktion; dazu die Bundle-Form des Apple-Vorbilds |
 | `tests/test_ppgtt.py` | 19 Tests: Ebenenzahl, VA-Breite, Verzeichnis- und Blattbits aus den gepinnten Quellen; Bindungen aus echten `lb_vm_stage_ptes`-Einträgen, unabhängiger Python-Walker, 120 Zufallsbindungen gegen ein Modell, Abweisungen ohne Seiteneffekt, erkannte Manipulationen |
-| `tests/test_guc_load.py` | 12 Tests: Register, Felder, Reihenfolge, WOPCM-Aufteilung, MOCS-Index, Timeouts und alle Statuscodes aus den gepinnten Quellen; der erwartete Plan wird aus diesen Fakten neu gebaut und Schritt für Schritt verglichen; alle 32 768 Kombinationen aus Ukernel- und Boot-ROM-Code klassifiziert; jede Fehlerart benennt ihren Schritt |
+| `tests/test_guc_load.py` | 19 Tests: Register, Felder, Reihenfolge, WOPCM-Aufteilung, MOCS-Index, Timeouts und alle Statuscodes aus den gepinnten Quellen; der erwartete Plan wird aus diesen Fakten neu gebaut und Schritt für Schritt verglichen; alle 32 768 Kombinationen aus Ukernel- und Boot-ROM-Code klassifiziert; jede Fehlerart benennt ihren Schritt; der Ausführer gegen ein simuliertes GT: voller Lauf schreibt exakt den Plan, ohne Forcewake und bei fremden Registern kein Zugriff, WOPCM ohne Latch, DMA-Timeout mit UOS_MOVE-Löschung, Statusfehler, Statustimeout, IO-Fehler, Uhr rückwärts |
 | `tests/test_arc_interface.py` | 52 Tests, einschließlich der vom LRC-Port zusammengesetzten GuC-Registrierung und des Portberichts von Selector 9 |
 | `tests/test_interface_diff.py` | 13 Tests des Schnittstellenvergleichs gegen dieselben Pins |
 | `tests/test_kernel_build_contract.py` | Kernelflags und Quellenzahl des Kextbuilds, jetzt 16 Kernelquellen |
@@ -314,9 +322,10 @@ nachweisbar, und ein Metal-Gerät existiert nicht.
    CPU-Speicher. Offen bleiben die Pool-Seiten aus dem Geräte-DMA-Mapper, die
    Sichtbarkeit der Tabellenschreibzugriffe für die GPU und die
    TLB-Invalidierung nach jeder Bindung.
-4. ~~GuC-Ladefolge portieren~~ — als Plan erledigt in `lb_guc_load.*`. Offen
-   sind ein nativer Schrittausführer unter Forcewake, der PAT- und
-   GuC-Ladeplan wirklich abarbeitet, die Parameterinhalte (ADS, Log,
+4. ~~GuC-Ladefolge portieren~~ — als Plan erledigt in `lb_guc_load.*`. Der Ausführer
+   `lb_guc_load_execute` steht (Forcewake-Pflicht, Registerfilter, begrenzte
+   Polls). Offen sind seine Verdrahtung im Kext hinter der Opt-in-Probe, die
+   Ausführung des PAT-Plans, die Parameterinhalte (ADS, Log,
    Workarounds), dann CT-Puffer, Registrierung und Submit mit echtem
    Fenceabschluss.
 5. Erst danach die Display- und Metal-Seite, für die der öffentliche

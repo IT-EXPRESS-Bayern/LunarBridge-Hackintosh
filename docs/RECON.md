@@ -60,16 +60,16 @@ und das LRC-Layout.
 
 ## Was der Lauf beweist — und was nicht
 
-Er beweist: die Module bauen mit `-Werror`, alle 25 Suiten (602 Tests) laufen
+Er beweist: die Module bauen mit `-Werror`, alle 25 Suiten (609 Tests) laufen
 durch, die kompilierte Tabelle deckt sich mit den gepinnten Quellen, und jeder
 Zahlenwert im Port lässt sich auf eine Zeile Upstream zurückführen.
 
 Er beweist **nicht**: irgendetwas über Hardware. `R99` steht in jedem Bericht
 und sagt genau das: kein Register geschrieben, keine Queue registriert, kein
 Metal-Gerät erzeugt. Die Reihenfolge der nächsten Schritte steht als `next_step`
-an `R14` — ein nativer Schrittausführer unter Forcewake, der den PAT- und den
-GuC-Ladeplan abarbeitet und seine Beobachtungen an `lb_guc_load_evaluate`
-gibt, danach die Registrierung der CT-Puffer.
+an `R14` — `lb_guc_load_execute` und den PAT-Plan hinter der Opt-in-Probe in
+den Forcewake-Adapter des Kexts einhängen, danach die Registrierung der
+CT-Puffer.
 
 ## Die Befund-Kennungen
 

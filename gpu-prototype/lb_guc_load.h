@@ -7,6 +7,7 @@
 // License text: ../LICENSES/MIT-Intel.txt. Own code remains GPL-3.0-only.
 #pragma once
 #include "lb_guc_firmware.h"
+#include "lb_forcewake.h"
 
 // GuC firmware load sequence for the Arc 130V primary GT, ported from the
 // Linux Arc driver.
@@ -95,7 +96,8 @@ constexpr uint32_t LB_GUC_UKERNEL_READY = 0xF0;
 enum LBGucLoadResult : uint32_t {
     LBGucLoadOK = 0, LBGucLoadBadInput = 1, LBGucLoadPlatform = 2, LBGucLoadRange = 3,
     LBGucLoadWopcm = 4, LBGucLoadFirmware = 5, LBGucLoadReadback = 6,
-    LBGucLoadDmaTimeout = 7, LBGucLoadFailed = 8, LBGucLoadTimeout = 9
+    LBGucLoadDmaTimeout = 7, LBGucLoadFailed = 8, LBGucLoadTimeout = 9,
+    LBGucLoadNotAwake = 10, LBGucLoadIO = 11, LBGucLoadPolicy = 12, LBGucLoadClock = 13
 };
 
 enum LBGucStepOp : uint32_t {
@@ -144,6 +146,19 @@ struct LBGucLoadStatus {
     uint32_t state, bootrom, ukernel, mia, auth, inReset, reserved[2];
 };
 
+// What lb_guc_load_execute() did and saw. Observations are in plan order, one
+// per WriteVerify or poll step, exactly what lb_guc_load_evaluate() consumes.
+constexpr uint32_t LB_GUC_LOAD_MAX_OBSERVED = 4;
+constexpr uint32_t LB_GUC_EXEC_POLL_US = 1000;
+struct LBGucLoadRun {
+    uint32_t abi, structBytes, result, failedStep;
+    uint32_t stepsExecuted, observedCount, reads, writes;
+    uint32_t polls, dmaDisabled, gpuExecuted, reserved;
+    uint32_t observed[LB_GUC_LOAD_MAX_OBSERVED], elapsedUs[LB_GUC_LOAD_MAX_OBSERVED];
+    LBGucLoadStatus status;
+};
+
+static_assert(sizeof(LBGucLoadRun) == 112, "GuC load run ABI");
 static_assert(sizeof(LBGucLoadInput) == 40 + LB_GUC_CTL_MAX_DWORDS * 4, "GuC load input ABI");
 static_assert(sizeof(LBGucStep) == 24, "GuC load step ABI");
 static_assert(sizeof(LBGucLoadPlan) == 64 + LB_GUC_LOAD_MAX_STEPS * 24, "GuC load plan ABI");
@@ -169,4 +184,14 @@ LNL_API uint32_t lb_guc_load_plan(const LBGucLoadInput *input,
 LNL_API uint32_t lb_guc_load_evaluate(const LBGucLoadPlan *plan, const uint32_t *observed,
                                      const uint32_t *elapsedUs, uint32_t count,
                                      uint32_t *failedStep, LBGucLoadStatus *status);
+// Run a plan through register callbacks while the caller holds forcewake.
+// Every offset is checked against the GuC load register set before the first
+// access; reads go through `io`, which must apply the LNL read flush itself.
+// Polls sleep LB_GUC_EXEC_POLL_US between reads and stop on their timeout or a
+// non-monotonic clock. A failed verify stops the run; a DMA poll failure still
+// clears UOS_MOVE as uc_fw_xfer() does, then stops. The observations are then
+// judged by lb_guc_load_evaluate(), whose result becomes the run result.
+LNL_API uint32_t lb_guc_load_execute(const LBGucLoadPlan *plan, const LBForceWakeState *wake,
+                                    const LBRegisterIO *io, LBGucLoadRun *run,
+                                    uint32_t runBytes);
 }

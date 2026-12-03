@@ -37,7 +37,9 @@ TOOL = load('compare_interfaces_for_guc', 'tools/compare_interfaces.py')
 XE = 'linux-v6.17/drivers/gpu/drm/xe/'
 CTL_DWORDS = 14
 MAX_STEPS = 96
-OK, BAD_INPUT, PLATFORM, RANGE, WOPCM, FIRMWARE, READBACK, DMA_TIMEOUT, FAILED, TIMEOUT = range(10)
+OK, BAD_INPUT, PLATFORM, RANGE, WOPCM, FIRMWARE, READBACK, DMA_TIMEOUT, FAILED, TIMEOUT, \
+    NOT_AWAKE, IO, POLICY, CLOCK = range(14)
+FW_MAGIC = 0x4C424657
 WRITE, RMW, WRITE_VERIFY, POLL_CLEAR, POLL_STATUS = range(1, 6)
 PENDING, READY, ERROR = range(3)
 GGTT = 0x01000000
@@ -70,6 +72,30 @@ class Status(c.Structure):
                                           'inReset')] + [('reserved', c.c_uint32 * 2)]
 
 
+class Run(c.Structure):
+    _fields_ = [(n, c.c_uint32) for n in (
+        'abi', 'structBytes', 'result', 'failedStep', 'stepsExecuted', 'observedCount', 'reads',
+        'writes', 'polls', 'dmaDisabled', 'gpuExecuted', 'reserved')] + [
+        ('observed', c.c_uint32 * 4), ('elapsedUs', c.c_uint32 * 4), ('status', Status)]
+
+
+class Wake(c.Structure):
+    _fields_ = [(n, c.c_uint32) for n in ('magic', 'references', 'owned', 'awake', 'unresolved',
+                                          'reads', 'writes', 'polls', 'lastAck')] + [
+        ('reserved', c.c_uint32 * 3)]
+
+
+READ = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_uint32, c.POINTER(c.c_uint32))
+WRITE32 = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_uint32, c.c_uint32)
+SLEEP = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_uint32)
+NOW = c.CFUNCTYPE(c.c_uint64, c.c_void_p)
+
+
+class RegisterIO(c.Structure):
+    _fields_ = [('context', c.c_void_p), ('read32', READ), ('write32', WRITE32),
+                ('sleepUs', SLEEP), ('nowUs', NOW)]
+
+
 def bind_library(path):
     global DLL, LIBRARY_SHA
     source = Path(path).resolve(strict=True)
@@ -81,7 +107,10 @@ def bind_library(path):
                                      c.POINTER(Plan), c.c_uint32]
     DLL.lb_guc_load_evaluate.argtypes = [c.POINTER(Plan), u32p, u32p, c.c_uint32, u32p,
                                          c.POINTER(Status)]
-    for name in ('lb_guc_load_status', 'lb_guc_load_plan', 'lb_guc_load_evaluate'):
+    DLL.lb_guc_load_execute.argtypes = [c.POINTER(Plan), c.POINTER(Wake), c.POINTER(RegisterIO),
+                                        c.POINTER(Run), c.c_uint32]
+    for name in ('lb_guc_load_status', 'lb_guc_load_plan', 'lb_guc_load_evaluate',
+                 'lb_guc_load_execute'):
         getattr(DLL, name).restype = c.c_uint32
 
 
@@ -485,6 +514,180 @@ class StatusAndEvaluation(unittest.TestCase):
         _, plan = build()
         plan.steps[plan.stepCount - 1].op = WRITE
         self.assertEqual(evaluate(plan, good_observations(plan))[0], BAD_INPUT)
+
+
+class FakeGt:
+    """A synthetic GT: latching WOPCM registers, a masked DMA_CTRL that finishes
+    after a few polls, and a scripted GUC_STATUS. Every access is logged."""
+
+    def __init__(self, dma_polls=3, statuses=None, ignore_wopcm=False):
+        p = pinned()
+        self.p, self.regs, self.log, self.clock = p, {p.reg['PMINTRMSK']: 0x3FF}, [], 0
+        self.dma_polls, self.dma_left = dma_polls, None
+        self.statuses = list(statuses if statuses is not None else
+                             [0x10 << p.uk_shift, p.ready << p.uk_shift])
+        self.ignore_wopcm = ignore_wopcm
+        self.fail_read = self.fail_write = None
+        self.backwards = False
+        self.io = RegisterIO(1, READ(self.read), WRITE32(self.write), SLEEP(self.sleep),
+                             NOW(self.now))
+
+    def read(self, _, offset, value):
+        p = self.p
+        self.log.append(('r', offset))
+        self.clock += 1
+        if offset == self.fail_read:
+            return False
+        if offset == p.reg['DMA_CTRL'] and self.dma_left is not None:
+            if self.dma_left == 0:
+                self.regs[offset] &= ~p.bits['START_DMA']
+            else:
+                self.dma_left -= 1
+        if offset == p.reg['GUC_STATUS']:
+            value[0] = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+            return True
+        value[0] = self.regs.get(offset, 0)
+        return True
+
+    def write(self, _, offset, value):
+        p = self.p
+        self.log.append(('w', offset, value))
+        if offset == self.fail_write:
+            return False
+        if offset == p.reg['GUC_WOPCM_SIZE']:
+            if not self.ignore_wopcm:
+                self.regs[offset] = value | p.bits['GUC_WOPCM_SIZE_LOCKED']
+        elif offset == p.reg['DMA_GUC_WOPCM_OFFSET']:
+            self.regs[offset] = value | p.bits['GUC_WOPCM_OFFSET_VALID']
+        elif offset == p.reg['DMA_CTRL']:
+            mask = value >> 16
+            current = self.regs.get(offset, 0)
+            self.regs[offset] = (current & ~mask) | (value & mask & 0xFFFF)
+            if value & mask & p.bits['START_DMA'] and self.dma_polls is not None:
+                self.dma_left = self.dma_polls
+        else:
+            self.regs[offset] = value
+        return True
+
+    def sleep(self, _, us):
+        self.clock += us
+        return True
+
+    def now(self, _):
+        if self.backwards:
+            self.clock -= 5
+        return self.clock
+
+    def writes(self):
+        return [(entry[1], entry[2]) for entry in self.log if entry[0] == 'w']
+
+
+def held():
+    return Wake(FW_MAGIC, 1, 1, 1, 0)
+
+
+def execute(plan, gt, wake=None):
+    run = Run()
+    result = DLL.lb_guc_load_execute(c.byref(plan), c.byref(wake or held()), c.byref(gt.io),
+                                     c.byref(run), c.sizeof(Run))
+    return result, run
+
+
+class Executor(unittest.TestCase):
+    def expected_writes(self, plan, gt_initial):
+        out = []
+        for s in plan.steps[:plan.stepCount]:
+            if s.op in (WRITE, WRITE_VERIFY):
+                out.append((s.offset, s.value))
+            elif s.op == RMW:
+                out.append((s.offset, (gt_initial[s.offset] & ~s.mask) | s.value))
+        return out
+
+    def test_a_full_run_writes_the_plan_and_agrees_with_the_evaluator(self):
+        for key_dw in (96, 64):
+            with self.subTest(key_dw=key_dw):
+                _, plan = build(firmware(key_dw=key_dw))
+                gt = FakeGt()
+                initial = dict(gt.regs)
+                result, run = execute(plan, gt)
+                self.assertEqual((result, run.result, run.failedStep), (OK, OK, 0xFFFFFFFF))
+                self.assertEqual(gt.writes(), self.expected_writes(plan, initial))
+                self.assertEqual((run.stepsExecuted, run.observedCount), (plan.stepCount, 4))
+                self.assertEqual((run.dmaDisabled, run.gpuExecuted, run.status.state), (1, 0, READY))
+                self.assertEqual(run.writes, len(gt.writes()))
+                self.assertEqual(evaluate(plan, list(run.observed), list(run.elapsedUs))[0], OK)
+                self.assertEqual(gt.regs[pinned().reg['DMA_CTRL']], 0)
+
+    def test_without_a_held_wake_nothing_is_touched(self):
+        _, plan = build()
+        for wake in (Wake(), Wake(FW_MAGIC, 0, 0, 0, 0), Wake(FW_MAGIC, 1, 1, 1, 1),
+                     Wake(FW_MAGIC, 1, 1, 0, 0), Wake(0x1234, 1, 1, 1, 0)):
+            gt = FakeGt()
+            run = Run()
+            run.reads = 77
+            self.assertEqual(DLL.lb_guc_load_execute(c.byref(plan), c.byref(wake), c.byref(gt.io),
+                                                     c.byref(run), c.sizeof(Run)), NOT_AWAKE)
+            self.assertEqual((gt.log, run.reads), ([], 77))
+
+    def test_an_offset_outside_the_guc_load_set_is_refused_before_any_access(self):
+        for index, offset in ((5, 0xA188), (5, 0x4800), (0, 0xC051)):
+            _, plan = build()
+            plan.steps[index].offset = offset
+            gt = FakeGt()
+            self.assertEqual(execute(plan, gt)[0], POLICY)
+            self.assertEqual(gt.log, [])
+        _, plan = build()
+        plan.steps[plan.stepCount - 1].offset = pinned().reg['DMA_CTRL']
+        self.assertEqual(execute(plan, FakeGt())[0], POLICY)
+
+    def test_a_wopcm_that_does_not_latch_stops_the_run(self):
+        _, plan = build()
+        gt = FakeGt(ignore_wopcm=True)
+        result, run = execute(plan, gt)
+        self.assertEqual((result, run.failedStep, run.stepsExecuted), (READBACK, 0, 1))
+        self.assertEqual(len(gt.writes()), 1)
+
+    def test_a_dma_that_never_finishes_still_clears_uos_move(self):
+        p = pinned()
+        _, plan = build()
+        gt = FakeGt(dma_polls=None)
+        result, run = execute(plan, gt)
+        poll = next(i for i in range(plan.stepCount) if plan.steps[i].op == POLL_CLEAR)
+        self.assertEqual((result, run.failedStep, run.dmaDisabled), (DMA_TIMEOUT, poll, 1))
+        self.assertGreaterEqual(run.elapsedUs[run.observedCount - 1], p.dma_timeout_us)
+        self.assertEqual(gt.writes()[-1], (p.reg['DMA_CTRL'], p.bits['UOS_MOVE'] << 16))
+        self.assertNotIn(('r', p.reg['GUC_STATUS']), gt.log)
+        self.assertLessEqual(run.polls, p.dma_timeout_us // 1000 + 2)
+
+    def test_status_failure_and_timeout(self):
+        p = pinned()
+        _, plan = build()
+        result, run = execute(plan, FakeGt(statuses=[0x20 << p.uk_shift, 0x50 << p.br_shift]))
+        self.assertEqual((result, run.status.state, run.status.bootrom), (FAILED, ERROR, 0x50))
+        result, run = execute(plan, FakeGt(statuses=[0x40 << p.uk_shift]))
+        self.assertEqual((result, run.status.state), (TIMEOUT, PENDING))
+        self.assertGreaterEqual(run.elapsedUs[3], p.retry_limit_s * 10 ** 6)
+        self.assertLessEqual(run.polls, p.retry_limit_s * 1000 + 2 + 10)
+
+    def test_io_failures_and_a_bad_clock_stop_at_their_step(self):
+        p = pinned()
+        _, plan = build()
+        gt = FakeGt()
+        gt.fail_write = p.reg['GUC_SHIM_CONTROL']
+        result, run = execute(plan, gt)
+        shim = next(i for i in range(plan.stepCount) if plan.steps[i].offset == p.reg['GUC_SHIM_CONTROL'])
+        self.assertEqual((result, run.failedStep), (IO, shim))
+        gt = FakeGt()
+        gt.fail_read = p.reg['PMINTRMSK']
+        self.assertEqual(execute(plan, gt)[0], IO)
+        gt = FakeGt()
+        gt.regs[p.reg['PMINTRMSK']] = 0xFFFFFFFF
+        self.assertEqual(execute(plan, gt)[0], IO)
+        gt = FakeGt(statuses=[0xFFFFFFFF])
+        self.assertEqual(execute(plan, gt)[0], IO)
+        gt = FakeGt()
+        gt.backwards = True
+        self.assertEqual(execute(plan, gt)[0], CLOCK)
 
 
 def main():

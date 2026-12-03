@@ -56,6 +56,75 @@ struct Builder {
     }
 };
 
+// The verdict on one observation, shared by the evaluator and the executor.
+uint32_t judge(const LBGucStep &step, uint32_t value, uint32_t elapsed, LBGucLoadStatus *status) {
+    if (step.op == LBGucStepWriteVerify)
+        return (value & step.mask) == step.expected ? LBGucLoadOK : LBGucLoadReadback;
+    if (step.op == LBGucStepPollClear)
+        return (value & step.mask) || elapsed > step.timeoutUs ? LBGucLoadDmaTimeout : LBGucLoadOK;
+    LBGucLoadStatus decoded{};
+    lb_guc_load_status(value, &decoded);
+    *status = decoded;
+    return decoded.state == LBGucLoadReady ? LBGucLoadOK :
+           decoded.state == LBGucLoadError ? LBGucLoadFailed : LBGucLoadTimeout;
+}
+
+// Exactly the registers a GuC load plan may touch, and nothing else.
+bool allowed_offset(uint32_t offset) {
+    if (offset & 3) return false;
+    return offset == LB_GUC_STATUS || offset == LB_GUC_WOPCM_SIZE ||
+           offset == LB_GUC_SHIM_CONTROL || offset == LB_GUC_DMA_WOPCM_OFFSET ||
+           offset == LB_GUC_PMINTRMSK || offset == LB_GUC_GT_PM_CONFIG ||
+           (offset >= LB_GUC_SOFT_SCRATCH0 &&
+            offset < LB_GUC_SOFT_SCRATCH0 + 4 * (1 + LB_GUC_CTL_MAX_DWORDS)) ||
+           (offset >= LB_GUC_UOS_RSA_SCRATCH0 &&
+            offset < LB_GUC_UOS_RSA_SCRATCH0 + 4 * LB_GUC_RSA_SCRATCH_COUNT) ||
+           (offset >= LB_GUC_DMA_ADDR_0_LOW && offset <= LB_GUC_DMA_CTRL);
+}
+
+struct Exec {
+    const LBRegisterIO *io;
+    LBGucLoadRun &run;
+    uint32_t read(uint32_t offset, uint32_t *value) {
+        if (run.reads == UINT32_MAX || !io->read32(io->context, offset, value)) return LBGucLoadIO;
+        ++run.reads;
+        // All ones is a device that fell off the bus, never a register value.
+        return *value == UINT32_MAX ? LBGucLoadIO : LBGucLoadOK;
+    }
+    uint32_t write(uint32_t offset, uint32_t value) {
+        if (run.writes == UINT32_MAX || !io->write32(io->context, offset, value)) return LBGucLoadIO;
+        ++run.writes;
+        return LBGucLoadOK;
+    }
+    // Poll until the step is satisfied or its timeout passes; the verdict is
+    // left to judge(). The iteration bound also guards against a stalled clock.
+    uint32_t poll(const LBGucStep &step, uint32_t *value, uint32_t *elapsed) {
+        const uint64_t begin = io->nowUs(io->context);
+        uint64_t previous = begin;
+        const uint32_t limit = step.timeoutUs / LB_GUC_EXEC_POLL_US + 2;
+        for (uint32_t i = 0; i < limit; ++i) {
+            const uint32_t status = read(step.offset, value);
+            if (status) return status;
+            ++run.polls;
+            const uint64_t now = io->nowUs(io->context);
+            if (now < previous) return LBGucLoadClock;
+            previous = now;
+            *elapsed = now - begin > UINT32_MAX ? UINT32_MAX : uint32_t(now - begin);
+            bool done;
+            if (step.op == LBGucStepPollClear) {
+                done = !(*value & step.mask);
+            } else {
+                LBGucLoadStatus decoded{};
+                lb_guc_load_status(*value, &decoded);
+                done = decoded.state != LBGucLoadPending;
+            }
+            if (done || *elapsed >= step.timeoutUs) return LBGucLoadOK;
+            if (!io->sleepUs(io->context, LB_GUC_EXEC_POLL_US)) return LBGucLoadIO;
+        }
+        return LBGucLoadOK;
+    }
+};
+
 uint32_t check_plan(const LBGucLoadPlan *plan) {
     if (!valid_span(plan, sizeof(*plan))) return LBGucLoadBadInput;
     if (plan->abi != LB_GUC_LOAD_ABI || plan->structBytes != sizeof(LBGucLoadPlan) ||
@@ -194,22 +263,9 @@ extern "C" uint32_t lb_guc_load_evaluate(const LBGucLoadPlan *plan, const uint32
         return LBGucLoadBadInput;
     uint32_t k = 0;
     for (uint32_t i = 0; i < plan->stepCount; ++i) {
-        const LBGucStep &step = plan->steps[i];
-        if (step.op < LBGucStepWriteVerify) continue;
-        const uint32_t value = observed[k], elapsed = elapsedUs[k];
+        if (plan->steps[i].op < LBGucStepWriteVerify) continue;
+        const uint32_t result = judge(plan->steps[i], observed[k], elapsedUs[k], status);
         ++k;
-        uint32_t result = LBGucLoadOK;
-        if (step.op == LBGucStepWriteVerify) {
-            if ((value & step.mask) != step.expected) result = LBGucLoadReadback;
-        } else if (step.op == LBGucStepPollClear) {
-            if ((value & step.mask) || elapsed > step.timeoutUs) result = LBGucLoadDmaTimeout;
-        } else {
-            LBGucLoadStatus decoded{};
-            lb_guc_load_status(value, &decoded);
-            if (decoded.state == LBGucLoadError) result = LBGucLoadFailed;
-            else if (decoded.state == LBGucLoadPending) result = LBGucLoadTimeout;
-            *status = decoded;
-        }
         if (result) {
             *failedStep = i;
             return result;
@@ -217,4 +273,67 @@ extern "C" uint32_t lb_guc_load_evaluate(const LBGucLoadPlan *plan, const uint32
     }
     *failedStep = UINT32_MAX;
     return LBGucLoadOK;
+}
+
+extern "C" uint32_t lb_guc_load_execute(const LBGucLoadPlan *plan, const LBForceWakeState *wake,
+                                        const LBRegisterIO *io, LBGucLoadRun *out,
+                                        uint32_t runBytes) {
+    const uint32_t valid = check_plan(plan);
+    if (valid) return valid;
+    if (!valid_span(out, sizeof(*out)) || runBytes != sizeof(LBGucLoadRun) ||
+        overlap(out, sizeof(*out), plan, sizeof(*plan)) || !io || !io->context ||
+        !io->read32 || !io->write32 || !io->sleepUs || !io->nowUs) return LBGucLoadBadInput;
+    // The caller's lease must be the live, resolved one lb_forcewake_get() made.
+    if (!wake || wake->magic != LB_FW_STATE_MAGIC || !wake->references || !wake->owned ||
+        !wake->awake || wake->unresolved) return LBGucLoadNotAwake;
+    if (plan->observedSteps > LB_GUC_LOAD_MAX_OBSERVED) return LBGucLoadBadInput;
+    for (uint32_t i = 0; i < plan->stepCount; ++i)
+        if (!allowed_offset(plan->steps[i].offset) ||
+            (plan->steps[i].op == LBGucStepPollStatus) != (plan->steps[i].offset == LB_GUC_STATUS))
+            return LBGucLoadPolicy;
+
+    LBGucLoadRun run{};
+    run.abi = LB_GUC_LOAD_ABI;
+    run.structBytes = uint32_t(sizeof(LBGucLoadRun));
+    run.failedStep = UINT32_MAX;
+    Exec exec{io, run};
+    for (uint32_t i = 0; i < plan->stepCount && !run.result; ++i) {
+        const LBGucStep &step = plan->steps[i];
+        uint32_t value = 0, elapsed = 0, status = LBGucLoadOK;
+        switch (step.op) {
+        case LBGucStepWrite:
+            status = exec.write(step.offset, step.value);
+            break;
+        case LBGucStepRmw:
+            status = exec.read(step.offset, &value);
+            if (!status) status = exec.write(step.offset, (value & ~step.mask) | step.value);
+            break;
+        case LBGucStepWriteVerify:
+            status = exec.write(step.offset, step.value);
+            if (!status) status = exec.read(step.offset, &value);
+            break;
+        default:
+            status = exec.poll(step, &value, &elapsed);
+            break;
+        }
+        if (!status && step.op >= LBGucStepWriteVerify) {
+            run.observed[run.observedCount] = value;
+            run.elapsedUs[run.observedCount++] = elapsed;
+            status = judge(step, value, elapsed, &run.status);
+            // uc_fw_xfer() clears UOS_MOVE even when the DMA did not finish.
+            if (status == LBGucLoadDmaTimeout && i + 1 < plan->stepCount &&
+                plan->steps[i + 1].op == LBGucStepWrite &&
+                plan->steps[i + 1].offset == LB_GUC_DMA_CTRL &&
+                !exec.write(LB_GUC_DMA_CTRL, plan->steps[i + 1].value)) run.dmaDisabled = 1;
+        }
+        if (step.op == LBGucStepWrite && step.offset == LB_GUC_DMA_CTRL &&
+            step.value == (LB_GUC_DMA_UOS_MOVE << 16) && !status) run.dmaDisabled = 1;
+        ++run.stepsExecuted;
+        if (status) {
+            run.result = status;
+            run.failedStep = i;
+        }
+    }
+    *out = run;
+    return run.result;
 }

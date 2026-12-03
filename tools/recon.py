@@ -125,8 +125,8 @@ PORT_COVERAGE = {
                   'the handshake stays behind the opt-in probe and is unqualified'),
     'guc': (('gpu-prototype/lb_guc_transport.cpp', 'gpu-prototype/lb_guc_scheduler.cpp',
              'gpu-prototype/lb_guc_firmware.cpp', 'gpu-prototype/lb_guc_load.cpp'),
-            'the load sequence is an ordered plan with its evaluation; no executor has run it '
-            'and no firmware has authenticated'),
+            'the load plan has a forcewake-gated executor over register callbacks; no kext '
+            'path calls it on hardware and no firmware has authenticated'),
     'userclient': (('native/LunarBridgeDriver.cpp', 'gpu-prototype/lb_arc_interface.cpp',
                     'tools/abi_dispatch.py', 'tools/abi_callsite.py'),
                    'our own selector table satisfies the published validation contract; the '
@@ -742,8 +742,8 @@ def findings(record: dict) -> list[dict]:
             {'coverage': coverage,
              'guc_firmware_version': (extract['facts'].get('guc', {})
                                       .get('lunarlake_guc_version', {}).get('value'))},
-            'order: a native step executor under forcewake that runs the PAT and GuC load '
-            'plans and feeds lb_guc_load_evaluate, then CT buffer registration')
+            'order: wire lb_guc_load_execute and the PAT plan into the kext forcewake adapter '
+            'behind the opt-in probe, then CT buffer registration')
 
     apple = record.get('appledriver', {})
     if apple.get('performed'):
